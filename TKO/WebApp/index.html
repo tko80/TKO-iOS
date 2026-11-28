@@ -14090,7 +14090,73 @@ button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 }
 </style>
 
-</body>',cargoStorageHook+'</body>');
+
+<style id="tko-center-entries-totals-fix">
+/* Center only the Entries and Totals buttons; keep their original click functions. */
+.button-row-3d {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  justify-content: center !important;
+  align-items: center !important;
+  width: 100% !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+  gap: 10px !important;
+}
+.button-row-3d > .btn-entries,
+.button-row-3d > .btn-totals {
+  flex: 0 1 220px !important;
+  width: min(220px, calc((100% - 10px) / 2)) !important;
+  max-width: 220px !important;
+  min-width: 0 !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+}
+@media (max-width: 480px) {
+  .button-row-3d { gap: 8px !important; }
+  .button-row-3d > .btn-entries,
+  .button-row-3d > .btn-totals {
+    flex-basis: calc((100% - 8px) / 2) !important;
+    width: calc((100% - 8px) / 2) !important;
+  }
+}
+</style>
+
+</body>',cargoStorageHook+'
+<style id="tko-center-entries-totals-fix">
+/* Center only the Entries and Totals buttons; keep their original click functions. */
+.button-row-3d {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  justify-content: center !important;
+  align-items: center !important;
+  width: 100% !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+  gap: 10px !important;
+}
+.button-row-3d > .btn-entries,
+.button-row-3d > .btn-totals {
+  flex: 0 1 220px !important;
+  width: min(220px, calc((100% - 10px) / 2)) !important;
+  max-width: 220px !important;
+  min-width: 0 !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+}
+@media (max-width: 480px) {
+  .button-row-3d { gap: 8px !important; }
+  .button-row-3d > .btn-entries,
+  .button-row-3d > .btn-totals {
+    flex-basis: calc((100% - 8px) / 2) !important;
+    width: calc((100% - 8px) / 2) !important;
+  }
+}
+</style>
+
+</body>');
         frame.srcdoc=html;
         frame.dataset.loaded='1';
       } catch(e){ console.error('Cargo module load failed:',e); alert('Cargo Records ကို ဖွင့်မရပါ။'); return; }
@@ -14211,6 +14277,39 @@ button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
   });
 })();
 </script>
+
+
+<style id="tko-center-entries-totals-fix">
+/* Center only the Entries and Totals buttons; keep their original click functions. */
+.button-row-3d {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  justify-content: center !important;
+  align-items: center !important;
+  width: 100% !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+  gap: 10px !important;
+}
+.button-row-3d > .btn-entries,
+.button-row-3d > .btn-totals {
+  flex: 0 1 220px !important;
+  width: min(220px, calc((100% - 10px) / 2)) !important;
+  max-width: 220px !important;
+  min-width: 0 !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+}
+@media (max-width: 480px) {
+  .button-row-3d { gap: 8px !important; }
+  .button-row-3d > .btn-entries,
+  .button-row-3d > .btn-totals {
+    flex-basis: calc((100% - 8px) / 2) !important;
+    width: calc((100% - 8px) / 2) !important;
+  }
+}
+</style>
 
 </body>
 </html>
