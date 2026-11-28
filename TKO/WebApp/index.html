@@ -5715,7 +5715,6 @@ button:active {
 <!-- With this section -->
 <!-- HTML with class -->
 <div class="button-row-3d" style="display: flex; align-items: center; gap: 10px; margin: 10px 0;">
-    <button onclick="location.reload()" class="btn-refresh">🔄 Refresh</button>
     <button onclick="toggleEntries()" class="btn-entries">📝 Entries</button>
     <button onclick="toggleTotals()" class="btn-totals">🌈 Totals</button>
 </div>
@@ -13993,7 +13992,105 @@ button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
         for(var i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
         var html=new TextDecoder('utf-8').decode(bytes);
         var cargoStorageHook = '<script>(function(){try{var p=Storage.prototype,os=p.setItem,or=p.removeItem,oc=p.clear;function send(a,k,v){try{parent.postMessage({__tkoStoragePersist:true,payload:{action:a,key:k,value:v}},"*");}catch(e){}}p.setItem=function(k,v){os.call(this,k,v);send("set",String(k),String(v));};p.removeItem=function(k){or.call(this,k);send("remove",String(k));};p.clear=function(){oc.call(this);send("clear");};for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);send("set",k,localStorage.getItem(k));}}catch(e){console.warn("Cargo persistence hook",e);}})();<\/script>';
-        html=html.replace('</body>',cargoStorageHook+'</body>');
+        html=html.replace('
+<style id="tko-main-actions-modern">
+/* Modern presentation only: all original onclick handlers and functions stay unchanged. */
+.button-row-3d,
+.action-button-row,
+.tko-main-action-trio,
+.tko-save-list-viewer-row {
+  display:flex !important;
+  align-items:stretch !important;
+  gap:10px !important;
+  width:100% !important;
+  margin:12px 0 !important;
+  box-sizing:border-box !important;
+}
+.button-row-3d button,
+.action-button-row button,
+.tko-main-action-trio button,
+.tko-save-list-viewer-row button {
+  flex:1 1 0 !important;
+  min-width:0 !important;
+  min-height:48px !important;
+  height:auto !important;
+  padding:11px 9px !important;
+  border:1px solid rgba(255,255,255,.22) !important;
+  border-radius:15px !important;
+  color:#fff !important;
+  font-size:13px !important;
+  line-height:1.25 !important;
+  font-weight:800 !important;
+  letter-spacing:.1px !important;
+  text-align:center !important;
+  display:flex !important;
+  align-items:center !important;
+  justify-content:center !important;
+  gap:6px !important;
+  white-space:normal !important;
+  box-shadow:0 5px 14px rgba(4,15,35,.22),inset 0 1px 0 rgba(255,255,255,.18) !important;
+  transition:filter .18s ease,box-shadow .18s ease !important;
+  transform:none !important;
+  box-sizing:border-box !important;
+}
+.button-row-3d .btn-entries {
+  background:linear-gradient(135deg,#087f8c,#12b8b0) !important;
+}
+.button-row-3d .btn-totals {
+  background:linear-gradient(135deg,#db7b12,#f5b942) !important;
+}
+.action-button-row button:nth-child(1) {
+  background:linear-gradient(135deg,#1769aa,#2998d8) !important;
+}
+.action-button-row button:nth-child(2) {
+  background:linear-gradient(135deg,#5546b5,#8874ed) !important;
+}
+.action-button-row button:nth-child(3) {
+  background:linear-gradient(135deg,#087f70,#19b394) !important;
+}
+.action-button-row button:nth-child(4) {
+  background:linear-gradient(135deg,#a44c87,#d477ae) !important;
+}
+.tko-main-action-trio .tko-google-sheet-sync-btn {
+  background:linear-gradient(135deg,#16764a,#25a96b) !important;
+}
+.tko-main-action-trio .btn-aunglan {
+  background:linear-gradient(135deg,#1769aa,#20a7c8) !important;
+}
+.tko-save-list-viewer-row .btn-save-3d {
+  background:linear-gradient(135deg,#c92f4b,#f05b69) !important;
+  border-bottom:0 !important;
+  box-shadow:0 5px 14px rgba(201,47,75,.28) !important;
+}
+.tko-save-list-viewer-row .credit-main-list {
+  background:linear-gradient(135deg,#2458a6,#4388e8) !important;
+}
+.tko-save-list-viewer-row .tko-main-viewer-btn {
+  background:linear-gradient(135deg,#6842a5,#9a70d2) !important;
+}
+.button-row-3d button:hover,
+.action-button-row button:hover,
+.tko-main-action-trio button:hover,
+.tko-save-list-viewer-row button:hover {
+  filter:brightness(1.08) !important;
+  transform:none !important;
+}
+@media(max-width:600px) {
+  .button-row-3d,.action-button-row,.tko-main-action-trio,.tko-save-list-viewer-row {
+    gap:7px !important;
+    margin:9px 0 !important;
+  }
+  .button-row-3d button,.action-button-row button,
+  .tko-main-action-trio button,.tko-save-list-viewer-row button {
+    min-height:45px !important;
+    padding:9px 5px !important;
+    font-size:12px !important;
+    border-radius:12px !important;
+  }
+}
+</style>
+
+</body>',cargoStorageHook+'</body>');
         frame.srcdoc=html;
         frame.dataset.loaded='1';
       } catch(e){ console.error('Cargo module load failed:',e); alert('Cargo Records ကို ဖွင့်မရပါ။'); return; }
