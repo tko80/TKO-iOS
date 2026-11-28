@@ -26,6 +26,7 @@ final class TKOWebViewController: UIViewController,
     private let speech = AVSpeechSynthesizer()
     private var pendingRestore = false
     private var hasShownLoadError = false
+    private var storageBackgroundTask: UIBackgroundTaskIdentifier = .invalid
     private let deliveryStore = DeliveryStore()
 
     override func viewDidLoad() {
@@ -51,6 +52,13 @@ final class TKOWebViewController: UIViewController,
 
     @objc private func flushWebStorageBeforeBackground() {
         guard webView != nil else { return }
+
+        if storageBackgroundTask == .invalid {
+            storageBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "TKOStorageFlush") { [weak self] in
+                self?.endStorageBackgroundTask()
+            }
+        }
+
         let script = """
         (function(){
           var values={};
@@ -60,9 +68,18 @@ final class TKOWebViewController: UIViewController,
         })();
         """
         webView.evaluateJavaScript(script) { [weak self] result, error in
-            guard error == nil, let values = result as? [String: String] else { return }
-            self?.persistWebStorage(["action": "snapshot", "data": values])
+            guard let self = self else { return }
+            if error == nil, let values = result as? [String: String] {
+                self.persistWebStorage(["action": "snapshot", "data": values])
+            }
+            self.endStorageBackgroundTask()
         }
+    }
+
+    private func endStorageBackgroundTask() {
+        guard storageBackgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(storageBackgroundTask)
+        storageBackgroundTask = .invalid
     }
 
     // MARK: - WebView Setup
@@ -135,42 +152,22 @@ final class TKOWebViewController: UIViewController,
 
     private func loadLocalApp() {
 
-        guard let resourceURL = Bundle.main.resourceURL else {
-            showLoadError("App resource directory not found.")
-            return
-        }
-
-        // Search index.html recursively inside the app bundle.
-
-        guard let enumerator = FileManager.default.enumerator(
-            at: resourceURL,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles]
+        // The build script copies the web app to the WebApp bundle folder.
+        // Resolve index.html directly instead of recursively scanning the whole
+        // application bundle every time TKO starts or WebKit needs a reload.
+        guard let htmlURL = Bundle.main.url(
+            forResource: "index",
+            withExtension: "html",
+            subdirectory: "WebApp"
         ) else {
-            showLoadError("Cannot access app resources.")
-            return
-        }
-
-        var indexURL: URL?
-
-        for case let fileURL as URL in enumerator {
-
-            if fileURL.lastPathComponent.lowercased() == "index.html" {
-                indexURL = fileURL
-                break
-            }
-        }
-
-        guard let htmlURL = indexURL else {
             showLoadError(
                 "index.html was not found.\n\nPlease check TKO/WebApp resources in project.yml."
             )
             return
         }
 
-        // Allow access to all local HTML, CSS, JS and image files.
-
-        let accessDirectory = resourceURL
+        // Allow access to the WebApp's local HTML, CSS, JS and image files.
+        let accessDirectory = htmlURL.deletingLastPathComponent()
 
         webView.loadFileURL(
             htmlURL,
@@ -320,6 +317,10 @@ final class TKOWebViewController: UIViewController,
     // MARK: - Durable Web Storage
 
     private let webStoragePrefix = "TKO.WebStorage."
+    // Keep one in-memory copy for the lifetime of this WebView controller.
+    // Re-reading and re-encoding the entire store through UserDefaults on every
+    // localStorage mutation made saves unnecessarily slow.
+    private var durableStorageCache: [String: String]?
 
     /// File-backed mirror is more reliable for larger Cargo/TKO localStorage values
     /// than relying on WebKit's file-URL storage database alone.
@@ -331,27 +332,31 @@ final class TKOWebViewController: UIViewController,
     }
 
     private func loadDurableWebStorage() -> [String: String] {
+        if let cached = durableStorageCache { return cached }
+
+        let values: [String: String]
         if let data = try? Data(contentsOf: webStorageFileURL),
-           let values = try? JSONDecoder().decode([String: String].self, from: data) {
-            return values
+           let decoded = try? JSONDecoder().decode([String: String].self, from: data) {
+            values = decoded
+        } else {
+            // One-time compatibility migration from the previous UserDefaults mirror.
+            values = UserDefaults.standard.dictionaryRepresentation().reduce(into: [String: String]()) { result, item in
+                guard item.key.hasPrefix(webStoragePrefix), let value = item.value as? String else { return }
+                result[String(item.key.dropFirst(webStoragePrefix.count))] = value
+            }
         }
-        // One-time compatibility migration from the previous UserDefaults mirror.
-        return UserDefaults.standard.dictionaryRepresentation().reduce(into: [String: String]()) { result, item in
-            guard item.key.hasPrefix(webStoragePrefix), let value = item.value as? String else { return }
-            result[String(item.key.dropFirst(webStoragePrefix.count))] = value
-        }
+        durableStorageCache = values
+        return values
     }
 
     private func writeDurableWebStorage(_ values: [String: String]) {
+        // Update the in-memory copy first, then atomically replace the durable file.
+        // This avoids repeatedly scanning UserDefaults and synchronizing every key
+        // for every localStorage.setItem call.
+        durableStorageCache = values
         do {
             let data = try JSONEncoder().encode(values)
             try data.write(to: webStorageFileURL, options: .atomic)
-            // Keep the legacy mirror in sync for compatibility with earlier builds.
-            let defaults = UserDefaults.standard
-            let existing = defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix(webStoragePrefix) }
-            existing.forEach { defaults.removeObject(forKey: $0) }
-            values.forEach { defaults.set($0.value, forKey: webStoragePrefix + $0.key) }
-            defaults.synchronize()
         } catch {
             print("TKO durable storage write failed:", error.localizedDescription)
         }

@@ -649,6 +649,24 @@ function speakSavedEntry(company, name, town, quantity) {
     }
 }
 
+// Immediately send a complete native snapshot after important saves.
+// The Storage wrapper also mirrors individual changes; this full snapshot is
+// an additional safeguard against the app being closed immediately after Save.
+function persistTKOStorageSnapshot() {
+    try {
+        const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.tkoStorage;
+        if (!handler) return;
+        const snapshot = {};
+        for (let i = 0; i < localStorage.length; i++) {
+            const key = localStorage.key(i);
+            if (key !== null) snapshot[key] = localStorage.getItem(key);
+        }
+        handler.postMessage({ action: "snapshot", data: snapshot });
+    } catch (error) {
+        console.warn("TKO native storage snapshot failed:", error);
+    }
+}
+
 function saveEntry() {
     let date = document.getElementById("date").value;
     let company = document.getElementById("company").value;
@@ -672,6 +690,9 @@ function saveEntry() {
 
     // Smart Save: save Credit / Remark together with the main Entry.
     saveSmartExtrasForEntry(newEntry);
+
+    // Confirm the complete current Local Storage state is mirrored to iOS.
+    persistTKOStorageSnapshot();
 
     // 🔊 Read the newly saved Company / Name / Town / Quantity.
     speakSavedEntry(company, name, town, quantity);
