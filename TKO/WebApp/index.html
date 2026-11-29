@@ -14147,8 +14147,8 @@ button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 </script>
 
 
-<!-- TKO Complete Backup / Restore: TKO + Cargo Records + Delivery Note (native bridge) -->
-<script id="tko-complete-backup-v2">
+<!-- TKO Complete Backup / Restore v3: verified full localStorage snapshot -->
+<script id="tko-complete-backup-v3">
 (function(){
   function collectLocalStorage(){
     var data={};
@@ -14158,63 +14158,111 @@ button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
     }
     return data;
   }
+  function showRestoreSuccess(){
+    alert('Restore အောင်မြင်ပါပြီ။ Backup ထဲက Data အတိုင်း ပြန်တင်ပြီးပါပြီ။ App ကို ပြန်ဖွင့်ပါမည်။');
+    setTimeout(function(){ location.reload(); }, 300);
+  }
   window.backupData=function(){
     try{
-      var payload={app:'TKO Complete Backup',version:2,backupDate:new Date().toISOString(),storage:collectLocalStorage()};
+      var storage=collectLocalStorage();
+      var payload={
+        app:'TKO Complete Backup',
+        version:3,
+        backupDate:new Date().toISOString(),
+        storage:storage,
+        storageCount:Object.keys(storage).length
+      };
       var json=JSON.stringify(payload);
       if(window.AndroidBackup&&typeof window.AndroidBackup.saveBackup==='function'){
         window.AndroidBackup.saveBackup('TKO-Complete-Backup.json',json);
       }else{
         var blob=new Blob([json],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');
-        a.href=url;a.download='TKO-Complete-Backup.json';a.click();setTimeout(function(){URL.revokeObjectURL(url);},1000);
+        a.href=url;a.download='TKO-Complete-Backup.json';a.click();
+        setTimeout(function(){URL.revokeObjectURL(url);},1000);
       }
       return true;
-    }catch(e){console.error('TKO backup failed',e);alert('Backup မအောင်မြင်ပါ။ Storage ကိုစစ်ဆေးပါ။\n'+(e.message||e));return false;}
+    }catch(e){
+      console.error('TKO backup failed',e);
+      alert('Backup မအောင်မြင်ပါ။ Storage ကိုစစ်ဆေးပါ။\n'+(e.message||e));
+      return false;
+    }
+  };
+  window.__tkoNativeRestorePersisted=function(ok){
+    if(!window.__tkoRestoreWaitingForNative) return;
+    window.__tkoRestoreWaitingForNative=false;
+    if(ok){ showRestoreSuccess(); }
+    else { alert('Restore Data ကို iPhone Native Storage ထဲ သိမ်းမရပါ။ App ကို မပိတ်ပါနှင့်။ ထပ်မံကြိုးစားပါ။'); }
   };
   window.restoreBackupJsonFromAndroid=function(jsonText){
     try{
       var data=typeof jsonText==='string'?JSON.parse(jsonText):jsonText;
-      if(!data||typeof data!=='object') throw new Error('Backup JSON ပုံစံမမှန်ပါ။');
+      if(!data||typeof data!=='object'||Array.isArray(data)) throw new Error('Backup JSON ပုံစံမမှန်ပါ။');
       var storage=data.storage;
       // Backward compatibility with older TKO backup formats.
       if(!storage){
         storage={};
         ['entries','preferred','creditEntries','remarkEntries','dateBasedNotes','todoData','debtData','tkoCalculatorHistory_v1','merchants','allItems','merchantItems','paidMerchants','records','cargoDebtEntries'].forEach(function(k){
-          if(Object.prototype.hasOwnProperty.call(data,k)) storage[k]=JSON.stringify(data[k]);
+          if(Object.prototype.hasOwnProperty.call(data,k)) storage[k]=typeof data[k]==='string'?data[k]:JSON.stringify(data[k]);
         });
       }
-      if(!storage||typeof storage!=='object') throw new Error('Backup ထဲမှာ data မတွေ့ပါ။');
-      if(!confirm('TKO, Cargo Records နှင့် Delivery Note Backup ကို Restore လုပ်မလား?\nလက်ရှိ Data များကို Backup ထဲက Data ဖြင့် အစားထိုးပါမည်။')) return false;
+      if(!storage||typeof storage!=='object'||Array.isArray(storage)) throw new Error('Backup ထဲမှာ Data မတွေ့ပါ။');
+      Object.keys(storage).forEach(function(k){
+        if(typeof k!=='string') throw new Error('Backup Key မမှန်ပါ။');
+        var v=storage[k];
+        if(typeof v!=='string') storage[k]=JSON.stringify(v);
+      });
+      var keys=Object.keys(storage);
+      if(keys.length===0) throw new Error('Backup ထဲမှာ သိမ်းထားတဲ့ Data မရှိပါ။');
+      if(data.storageCount!==undefined && Number(data.storageCount)!==keys.length && data.version>=3){
+        throw new Error('Backup Data အရေအတွက် မကိုက်ညီပါ။ မူရင်း Backup ဖိုင်ကို မပြင်ဘဲ ပြန်ရွေးပါ။');
+      }
+      if(!confirm('TKO Data အားလုံးကို Backup ဖိုင်ထဲက Data ဖြင့် အစားထိုး Restore လုပ်မလား?\nလက်ရှိ Data များကို Backup Data ဖြင့် အစားထိုးပါမည်။')) return false;
       if(data.deliveryNote && window.AndroidBackup && typeof window.AndroidBackup.restoreDeliveryNote==='function'){
         window.AndroidBackup.restoreDeliveryNote(data.deliveryNote);
       }
+      // Apply exact backup contents. Verify every value before asking native iOS
+      // storage to atomically replace its durable snapshot.
       localStorage.clear();
-      Object.keys(storage).forEach(function(k){
-        var v=storage[k];
-        localStorage.setItem(k,typeof v==='string'?v:JSON.stringify(v));
-      });
-      // Persist the exact restored snapshot to iOS Native Storage.
-      // The normal lifecycle snapshot intentionally merges; Restore must replace.
+      keys.forEach(function(k){ localStorage.setItem(k,storage[k]); });
+      var restored=collectLocalStorage();
+      if(Object.keys(restored).length!==keys.length) throw new Error('Restore စစ်ဆေးမှု မအောင်မြင်ပါ။ Data အားလုံး မဝင်သေးပါ။');
+      keys.forEach(function(k){ if(restored[k]!==storage[k]) throw new Error('Restore Data မကိုက်ညီပါ: '+k); });
       if(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.tkoStorage){
-        var restoredSnapshot={};
-        for(var i=0;i<localStorage.length;i++){
-          var key=localStorage.key(i);
-          if(key!==null) restoredSnapshot[key]=localStorage.getItem(key);
-        }
-        window.webkit.messageHandlers.tkoStorage.postMessage({action:'replace',data:restoredSnapshot});
+        window.__tkoRestoreWaitingForNative=true;
+        window.webkit.messageHandlers.tkoStorage.postMessage({action:'replace',data:restored});
+        // If native acknowledgement does not arrive, do not reload and risk losing
+        // the restored snapshot. Tell the user to keep the app open.
+        setTimeout(function(){
+          if(window.__tkoRestoreWaitingForNative){
+            window.__tkoRestoreWaitingForNative=false;
+            alert('Restore Data ကို iPhone Storage ထဲ သိမ်းဆည်းမှု အတည်ပြုချက် မရသေးပါ။ App ကို မပိတ်ဘဲ ထပ်မံကြိုးစားပါ။');
+          }
+        },10000);
+      }else{
+        showRestoreSuccess();
       }
-      alert('Restore အောင်မြင်ပါပြီ။ App ကို ပြန်ဖွင့်ပါမည်။');
-      setTimeout(function(){location.reload();},500);
       return true;
-    }catch(e){console.error('TKO restore failed',e);alert('Restore မအောင်မြင်ပါ။\n'+(e.message||e));return false;}
+    }catch(e){
+      console.error('TKO restore failed',e);
+      alert('Restore မအောင်မြင်ပါ။\n'+(e.message||e));
+      return false;
+    }
   };
   window.restoreBackupFile=function(){
     var input=document.getElementById('tko-complete-restore-input');
-    if(!input){input=document.createElement('input');input.type='file';input.accept='.json,application/json';input.id='tko-complete-restore-input';input.style.display='none';document.body.appendChild(input);
-      input.addEventListener('change',function(){var f=input.files&&input.files[0];if(!f)return;var r=new FileReader();r.onload=function(){window.restoreBackupJsonFromAndroid(String(r.result||''));input.value='';};r.onerror=function(){alert('Backup ဖိုင်ကို ဖတ်မရပါ။');input.value='';};r.readAsText(f);});}
+    if(!input){
+      input=document.createElement('input');input.type='file';input.accept='.json,application/json';input.id='tko-complete-restore-input';input.style.display='none';document.body.appendChild(input);
+      input.addEventListener('change',function(){
+        var f=input.files&&input.files[0];if(!f)return;
+        var r=new FileReader();
+        r.onload=function(){window.restoreBackupJsonFromAndroid(String(r.result||''));input.value='';};
+        r.onerror=function(){alert('Backup ဖိုင်ကို ဖတ်မရပါ။');input.value='';};
+        r.readAsText(f);
+      });
+    }
     input.value='';input.click();
   };
-  // Cargo Records is loaded through srcdoc. Forward its localStorage writes to the native durable store.
+  // Forward Cargo Records frame storage messages to the same native durable store.
   window.addEventListener('message',function(ev){
     var d=ev.data;if(!d||d.__tkoStoragePersist!==true)return;
     try{if(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.tkoStorage){window.webkit.messageHandlers.tkoStorage.postMessage(d.payload);}}catch(e){console.warn('Cargo storage bridge:',e);}
