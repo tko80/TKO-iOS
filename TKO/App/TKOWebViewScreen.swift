@@ -267,7 +267,17 @@ final class TKOWebViewController: UIViewController,
             handleBackup(body)
 
         case "tkoStorage":
-            persistWebStorage(body)
+            let saved = persistWebStorage(body)
+            if (body["action"] as? String) == "replace" {
+                // Acknowledge Restore only after the authoritative snapshot is
+                // atomically written to Application Support.
+                let result = saved ? "true" : "false"
+                DispatchQueue.main.async { [weak self] in
+                    self?.webView.evaluateJavaScript(
+                        "window.__tkoNativeRestorePersisted && window.__tkoNativeRestorePersisted(\(result));"
+                    )
+                }
+            }
 
         case "tkoTTS":
             let text = body["text"] as? String ?? ""
@@ -349,7 +359,8 @@ final class TKOWebViewController: UIViewController,
         return values
     }
 
-    private func writeDurableWebStorage(_ values: [String: String]) {
+    @discardableResult
+    private func writeDurableWebStorage(_ values: [String: String]) -> Bool {
         // Update the in-memory copy first, then atomically replace the durable file.
         // This avoids repeatedly scanning UserDefaults and synchronizing every key
         // for every localStorage.setItem call.
@@ -357,8 +368,10 @@ final class TKOWebViewController: UIViewController,
         do {
             let data = try JSONEncoder().encode(values)
             try data.write(to: webStorageFileURL, options: .atomic)
+            return true
         } catch {
             print("TKO durable storage write failed:", error.localizedDescription)
+            return false
         }
     }
 
@@ -410,31 +423,32 @@ final class TKOWebViewController: UIViewController,
         """
     }
 
-    private func persistWebStorage(_ body: [String: Any]) {
+    @discardableResult
+    private func persistWebStorage(_ body: [String: Any]) -> Bool {
         let action = body["action"] as? String ?? ""
         var values = loadDurableWebStorage()
         switch action {
         case "set":
-            guard let key = body["key"] as? String, let value = body["value"] as? String else { return }
+            guard let key = body["key"] as? String, let value = body["value"] as? String else { return false }
             values[key] = value
         case "remove":
-            guard let key = body["key"] as? String else { return }
+            guard let key = body["key"] as? String else { return false }
             values.removeValue(forKey: key)
         case "clear":
             values.removeAll()
         case "merge", "snapshot":
-            guard let incoming = body["data"] as? [String: String] else { return }
+            guard let incoming = body["data"] as? [String: String] else { return false }
             // Lifecycle snapshots merge to protect against partial WebKit snapshots.
             incoming.forEach { values[$0.key] = $0.value }
         case "replace":
             // An explicit user Restore is authoritative: remove keys absent from
             // the backup so deleted/old values cannot reappear at next launch.
-            guard let incoming = body["data"] as? [String: String] else { return }
+            guard let incoming = body["data"] as? [String: String] else { return false }
             values = incoming
         default:
-            return
+            return false
         }
-        writeDurableWebStorage(values)
+        return writeDurableWebStorage(values)
     }
 
     // MARK: - Backup & Restore
@@ -460,10 +474,20 @@ final class TKOWebViewController: UIViewController,
 
             do {
                 var completeJSON = json
-                if var payload = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any],
-                   let deliveryData = deliveryStore.backupData(),
-                   let deliveryObject = try? JSONSerialization.jsonObject(with: deliveryData) {
-                    payload["deliveryNote"] = deliveryObject
+                if var payload = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] {
+                    // The browser snapshot is authoritative for this Backup. Persist
+                    // it first, then embed the same complete snapshot in the file.
+                    if let storage = payload["storage"] as? [String: String] {
+                        let saved = persistWebStorage(["action": "replace", "data": storage])
+                        guard saved else {
+                            throw NSError(domain: "TKOBackup", code: 1, userInfo: [NSLocalizedDescriptionKey: "Local Storage ကို Native Storage ထဲ သိမ်းမရပါ။"])
+                        }
+                        payload["storageCount"] = storage.count
+                    }
+                    if let deliveryData = deliveryStore.backupData(),
+                       let deliveryObject = try? JSONSerialization.jsonObject(with: deliveryData) {
+                        payload["deliveryNote"] = deliveryObject
+                    }
                     let output = try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
                     completeJSON = String(data: output, encoding: .utf8) ?? json
                 }
