@@ -19,25 +19,67 @@ struct TKOWebViewScreen: UIViewControllerRepresentable {
 
 final class TKOWebViewController: UIViewController,
     WKNavigationDelegate,
-    WKUIDelegate,
     WKScriptMessageHandler,
     UIDocumentPickerDelegate {
 
     private var webView: WKWebView!
     private let speech = AVSpeechSynthesizer()
-
     private var pendingRestore = false
-    private var pendingRestoreJSON: String?
-
-    // MARK: - View Lifecycle
+    private var hasShownLoadError = false
+    private var storageBackgroundTask: UIBackgroundTaskIdentifier = .invalid
+    private let deliveryStore = DeliveryStore()
 
     override func viewDidLoad() {
         super.viewDidLoad()
 
-        view.backgroundColor = .systemBackground
+        // Match the app's dark sky background if WebView ever exposes an edge.
+        let tkoBackground = UIColor(red: 8.0/255.0, green: 24.0/255.0, blue: 55.0/255.0, alpha: 1.0)
+        view.backgroundColor = tkoBackground
 
         setupWebView()
         loadLocalApp()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(flushWebStorageBeforeBackground),
+            name: UIApplication.willResignActiveNotification,
+            object: nil
+        )
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func flushWebStorageBeforeBackground() {
+        guard webView != nil else { return }
+
+        if storageBackgroundTask == .invalid {
+            storageBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "TKOStorageFlush") { [weak self] in
+                self?.endStorageBackgroundTask()
+            }
+        }
+
+        let script = """
+        (function(){
+          var values={};
+          try { for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(k!==null)values[k]=localStorage.getItem(k);} }
+          catch(e) { return null; }
+          return values;
+        })();
+        """
+        webView.evaluateJavaScript(script) { [weak self] result, error in
+            guard let self = self else { return }
+            if error == nil, let values = result as? [String: String] {
+                self.persistWebStorage(["action": "snapshot", "data": values])
+            }
+            self.endStorageBackgroundTask()
+        }
+    }
+
+    private func endStorageBackgroundTask() {
+        guard storageBackgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(storageBackgroundTask)
+        storageBackgroundTask = .invalid
     }
 
     // MARK: - WebView Setup
@@ -47,16 +89,27 @@ final class TKOWebViewController: UIViewController,
         let contentController = WKUserContentController()
 
         contentController.add(self, name: "tkoBackup")
+        contentController.add(self, name: "tkoStorage")
         contentController.add(self, name: "tkoTTS")
         contentController.add(self, name: "tkoShare")
+        contentController.add(self, name: "tkoDeliveryNote")
+        contentController.add(self, name: "tkoAunglan")
 
-        contentController.addUserScript(
-            WKUserScript(
-                source: Self.bridgeScript,
-                injectionTime: .atDocumentStart,
-                forMainFrameOnly: true
-            )
+        let storageBootstrap = WKUserScript(
+            source: storageBootstrapScript(),
+            injectionTime: .atDocumentStart,
+            // Apply to the main page and the Cargo Records srcdoc iframe too.
+            // Cargo saves in its own JavaScript frame and must reach native storage.
+            forMainFrameOnly: false
         )
+        contentController.addUserScript(storageBootstrap)
+
+        let bridge = WKUserScript(
+            source: Self.bridgeScript,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        )
+        contentController.addUserScript(bridge)
 
         let configuration = WKWebViewConfiguration()
 
@@ -70,14 +123,17 @@ final class TKOWebViewController: UIViewController,
         )
 
         webView.navigationDelegate = self
-        webView.uiDelegate = self
 
         webView.isOpaque = false
-        webView.backgroundColor = .clear
-        webView.scrollView.backgroundColor = .clear
+        webView.backgroundColor = UIColor(red: 8.0/255.0, green: 24.0/255.0, blue: 55.0/255.0, alpha: 1.0)
+        webView.scrollView.backgroundColor = UIColor(red: 8.0/255.0, green: 24.0/255.0, blue: 55.0/255.0, alpha: 1.0)
 
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.scrollView.alwaysBounceVertical = true
+        webView.scrollView.alwaysBounceHorizontal = false
+        webView.scrollView.bounces = false
+        webView.scrollView.isDirectionalLockEnabled = true
+        webView.scrollView.showsHorizontalScrollIndicator = false
         webView.scrollView.keyboardDismissMode = .interactive
 
         view.addSubview(webView)
@@ -92,30 +148,31 @@ final class TKOWebViewController: UIViewController,
         ])
     }
 
-    // MARK: - Load TKO Website from GitHub Pages
+    // MARK: - Load Original HTML
 
     private func loadLocalApp() {
 
-        guard let url = URL(
-            string: "https://tko80.github.io/TKO-iOS/"
+        // The build script copies the web app to the WebApp bundle folder.
+        // Resolve index.html directly instead of recursively scanning the whole
+        // application bundle every time TKO starts or WebKit needs a reload.
+        guard let htmlURL = Bundle.main.url(
+            forResource: "index",
+            withExtension: "html",
+            subdirectory: "WebApp"
         ) else {
-            showLoadError("Invalid TKO website URL.")
+            showLoadError(
+                "index.html was not found.\n\nPlease check TKO/WebApp resources in project.yml."
+            )
             return
         }
 
-        var request = URLRequest(
-            url: url,
-            cachePolicy: .reloadIgnoringLocalCacheData,
-            timeoutInterval: 30
-        )
+        // Allow access to the WebApp's local HTML, CSS, JS and image files.
+        let accessDirectory = htmlURL.deletingLastPathComponent()
 
-        request.setValue(
-            "no-cache",
-            forHTTPHeaderField: "Cache-Control"
+        webView.loadFileURL(
+            htmlURL,
+            allowingReadAccessTo: accessDirectory
         )
-
-        print("TKO Website:", url.absoluteString)
-        webView.load(request)
     }
 
     // MARK: - Navigation Delegate
@@ -127,8 +184,15 @@ final class TKOWebViewController: UIViewController,
 
         print("TKO HTML loaded successfully")
 
-        if let json = pendingRestoreJSON {
-            executeRestore(json)
+        webView.evaluateJavaScript(
+            "document.readyState"
+        ) { result, error in
+
+            if let error = error {
+                print("JavaScript check error:", error)
+            } else {
+                print("HTML state:", result ?? "unknown")
+            }
         }
     }
 
@@ -137,8 +201,7 @@ final class TKOWebViewController: UIViewController,
         didFailProvisionalNavigation navigation: WKNavigation!,
         withError error: Error
     ) {
-
-        print("TKO loading error:", error.localizedDescription)
+        print("TKO loading failed:", error.localizedDescription)
 
         showLoadError(error.localizedDescription)
     }
@@ -148,108 +211,43 @@ final class TKOWebViewController: UIViewController,
         didFail navigation: WKNavigation!,
         withError error: Error
     ) {
-
         print("TKO navigation error:", error.localizedDescription)
     }
 
-    func webViewWebContentProcessDidTerminate(
-        _ webView: WKWebView
-    ) {
-
-        print("WebKit process terminated. Reloading.")
-
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        print("WebKit process terminated. Reloading TKO.")
         loadLocalApp()
     }
 
-    // MARK: - JavaScript Alert
+    private func showLoadError(_ message: String) {
 
-    func webView(
-        _ webView: WKWebView,
-        runJavaScriptAlertPanelWithMessage message: String,
-        initiatedByFrame frame: WKFrameInfo,
-        completionHandler: @escaping () -> Void
-    ) {
+        guard !hasShownLoadError else { return }
 
-        let alert = UIAlertController(
-            title: "TKO",
-            message: message,
-            preferredStyle: .alert
-        )
+        hasShownLoadError = true
 
-        alert.addAction(
-            UIAlertAction(title: "OK", style: .default) { _ in
-                completionHandler()
-            }
-        )
+        DispatchQueue.main.async {
 
-        present(alert, animated: true)
-    }
+            let alert = UIAlertController(
+                title: "TKO Loading Error",
+                message: message,
+                preferredStyle: .alert
+            )
 
-    // MARK: - JavaScript Confirm
+            alert.addAction(
+                UIAlertAction(title: "Retry", style: .default) {
+                    [weak self] _ in
 
-    func webView(
-        _ webView: WKWebView,
-        runJavaScriptConfirmPanelWithMessage message: String,
-        initiatedByFrame frame: WKFrameInfo,
-        completionHandler: @escaping (Bool) -> Void
-    ) {
+                    self?.hasShownLoadError = false
+                    self?.loadLocalApp()
+                }
+            )
 
-        let alert = UIAlertController(
-            title: "TKO Confirmation",
-            message: message,
-            preferredStyle: .alert
-        )
+            alert.addAction(
+                UIAlertAction(title: "OK", style: .cancel)
+            )
 
-        alert.addAction(
-            UIAlertAction(title: "Cancel", style: .cancel) { _ in
-                completionHandler(false)
-            }
-        )
-
-        alert.addAction(
-            UIAlertAction(title: "Continue", style: .default) { _ in
-                completionHandler(true)
-            }
-        )
-
-        present(alert, animated: true)
-    }
-
-    // MARK: - JavaScript Prompt
-
-    func webView(
-        _ webView: WKWebView,
-        runJavaScriptTextInputPanelWithPrompt prompt: String,
-        defaultText: String?,
-        initiatedByFrame frame: WKFrameInfo,
-        completionHandler: @escaping (String?) -> Void
-    ) {
-
-        let alert = UIAlertController(
-            title: "TKO",
-            message: prompt,
-            preferredStyle: .alert
-        )
-
-        alert.addTextField { field in
-            field.text = defaultText
+            self.present(alert, animated: true)
         }
-
-        alert.addAction(
-            UIAlertAction(title: "Cancel", style: .cancel) { _ in
-                completionHandler(nil)
-            }
-        )
-
-        alert.addAction(
-            UIAlertAction(title: "OK", style: .default) { _ in
-                completionHandler(
-                    alert.textFields?.first?.text
-                )
-            }
-        )
-
-        present(alert, animated: true)
     }
 
     // MARK: - JavaScript Bridge
@@ -258,31 +256,199 @@ final class TKOWebViewController: UIViewController,
         _ userContentController: WKUserContentController,
         didReceive message: WKScriptMessage
     ) {
-        print("TKO Bridge received:", message.name, message.body)
 
         guard let body = message.body as? [String: Any] else {
-            print("TKO Bridge error: message body is not a dictionary")
             return
         }
 
-        // Keep UIKit presentation and other UI work on the main thread.
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
+        switch message.name {
 
-            switch message.name {
-            case "tkoBackup":
-                self.handleBackup(body)
+        case "tkoBackup":
+            handleBackup(body)
 
-            case "tkoTTS":
-                self.speak(body["text"] as? String ?? "")
+        case "tkoStorage":
+            let saved = persistWebStorage(body)
+            if (body["action"] as? String) == "replace" {
+                // Acknowledge Restore only after the authoritative snapshot is
+                // atomically written to Application Support.
+                let result = saved ? "true" : "false"
+                DispatchQueue.main.async { [weak self] in
+                    self?.webView.evaluateJavaScript(
+                        "window.__tkoNativeRestorePersisted && window.__tkoNativeRestorePersisted(\(result));"
+                    )
+                }
+            }
 
-            case "tkoShare":
-                self.handleShare(body)
+        case "tkoTTS":
+            let text = body["text"] as? String ?? ""
+            speak(text)
 
-            default:
-                break
+        case "tkoShare":
+            handleShare(body)
+
+        case "tkoDeliveryNote":
+            presentDeliveryNote()
+
+        case "tkoAunglan":
+            presentAunglan()
+
+        default:
+            break
+        }
+    }
+
+    // MARK: - Delivery Note
+
+    private func presentDeliveryNote() {
+        guard presentedViewController == nil else { return }
+        let deliveryView = RootView(onClose: { [weak self] in
+            self?.dismiss(animated: true)
+        })
+        .environmentObject(deliveryStore)
+        .preferredColorScheme(.light)
+
+        let hosting = UIHostingController(rootView: deliveryView)
+        hosting.modalPresentationStyle = .fullScreen
+        present(hosting, animated: true)
+    }
+
+    // MARK: - Aunglan
+
+    private func presentAunglan() {
+        guard presentedViewController == nil else { return }
+        let screen = TKOAunglanScreen(onClose: { [weak self] in
+            self?.dismiss(animated: true)
+        })
+        let hosting = UIHostingController(rootView: screen)
+        hosting.modalPresentationStyle = .fullScreen
+        present(hosting, animated: true)
+    }
+
+    // MARK: - Durable Web Storage
+
+    private let webStoragePrefix = "TKO.WebStorage."
+    // Keep one in-memory copy for the lifetime of this WebView controller.
+    // Re-reading and re-encoding the entire store through UserDefaults on every
+    // localStorage mutation made saves unnecessarily slow.
+    private var durableStorageCache: [String: String]?
+
+    /// File-backed mirror is more reliable for larger Cargo/TKO localStorage values
+    /// than relying on WebKit's file-URL storage database alone.
+    private var webStorageFileURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let directory = base.appendingPathComponent("TKO", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory.appendingPathComponent("WebStorage.json")
+    }
+
+    private func loadDurableWebStorage() -> [String: String] {
+        if let cached = durableStorageCache { return cached }
+
+        let values: [String: String]
+        if let data = try? Data(contentsOf: webStorageFileURL),
+           let decoded = try? JSONDecoder().decode([String: String].self, from: data) {
+            values = decoded
+        } else {
+            // One-time compatibility migration from the previous UserDefaults mirror.
+            values = UserDefaults.standard.dictionaryRepresentation().reduce(into: [String: String]()) { result, item in
+                guard item.key.hasPrefix(webStoragePrefix), let value = item.value as? String else { return }
+                result[String(item.key.dropFirst(webStoragePrefix.count))] = value
             }
         }
+        durableStorageCache = values
+        return values
+    }
+
+    @discardableResult
+    private func writeDurableWebStorage(_ values: [String: String]) -> Bool {
+        // Update the in-memory copy first, then atomically replace the durable file.
+        // This avoids repeatedly scanning UserDefaults and synchronizing every key
+        // for every localStorage.setItem call.
+        durableStorageCache = values
+        do {
+            let data = try JSONEncoder().encode(values)
+            try data.write(to: webStorageFileURL, options: .atomic)
+            return true
+        } catch {
+            print("TKO durable storage write failed:", error.localizedDescription)
+            return false
+        }
+    }
+
+    private func storageBootstrapScript() -> String {
+        let snapshot = loadDurableWebStorage()
+        let data = (try? JSONSerialization.data(withJSONObject: snapshot, options: [.fragmentsAllowed])) ?? Data("{}".utf8)
+        let json = (String(data: data, encoding: .utf8) ?? "{}").replacingOccurrences(of: "</", with: "<\\/")
+        return """
+        (function(){
+          try {
+            var nativeSnapshot = \(json);
+            var storage = window.localStorage;
+            Object.keys(nativeSnapshot).forEach(function(k){
+              try { storage.setItem(k, nativeSnapshot[k]); } catch(e) { console.warn('TKO storage restore key failed:', k, e); }
+            });
+            // Migrate existing WebKit localStorage keys not yet in the native mirror.
+            var migrated = {};
+            for (var i=0; i<storage.length; i++) {
+              var key=storage.key(i);
+              if (key !== null) {
+                var value=storage.getItem(key);
+                if (!Object.prototype.hasOwnProperty.call(nativeSnapshot,key)) migrated[key]=value;
+              }
+            }
+            if (Object.keys(migrated).length) {
+              try { window.webkit.messageHandlers.tkoStorage.postMessage({action:'merge',data:migrated}); } catch(e) {}
+            }
+            var proto=Storage.prototype;
+            if (proto.__tkoDurableWrapped) return;
+            var originalSet=proto.setItem, originalRemove=proto.removeItem, originalClear=proto.clear;
+            proto.setItem=function(k,v){
+              var result=originalSet.call(this,k,v);
+              try{window.webkit.messageHandlers.tkoStorage.postMessage({action:'set',key:String(k),value:String(v)});}catch(e){}
+              return result;
+            };
+            proto.removeItem=function(k){
+              var result=originalRemove.call(this,k);
+              try{window.webkit.messageHandlers.tkoStorage.postMessage({action:'remove',key:String(k)});}catch(e){}
+              return result;
+            };
+            proto.clear=function(){
+              var result=originalClear.call(this);
+              try{window.webkit.messageHandlers.tkoStorage.postMessage({action:'clear'});}catch(e){}
+              return result;
+            };
+            Object.defineProperty(proto,'__tkoDurableWrapped',{value:true});
+          } catch(e) { console.warn('TKO durable storage bootstrap:',e); }
+        })();
+        """
+    }
+
+    @discardableResult
+    private func persistWebStorage(_ body: [String: Any]) -> Bool {
+        let action = body["action"] as? String ?? ""
+        var values = loadDurableWebStorage()
+        switch action {
+        case "set":
+            guard let key = body["key"] as? String, let value = body["value"] as? String else { return false }
+            values[key] = value
+        case "remove":
+            guard let key = body["key"] as? String else { return false }
+            values.removeValue(forKey: key)
+        case "clear":
+            values.removeAll()
+        case "merge", "snapshot":
+            guard let incoming = body["data"] as? [String: String] else { return false }
+            // Lifecycle snapshots merge to protect against partial WebKit snapshots.
+            incoming.forEach { values[$0.key] = $0.value }
+        case "replace":
+            // An explicit user Restore is authoritative: remove keys absent from
+            // the backup so deleted/old values cannot reappear at next launch.
+            guard let incoming = body["data"] as? [String: String] else { return false }
+            values = incoming
+        default:
+            return false
+        }
+        return writeDurableWebStorage(values)
     }
 
     // MARK: - Backup & Restore
@@ -299,23 +465,33 @@ final class TKOWebViewController: UIViewController,
             let json =
                 body["json"] as? String ?? "{}"
 
-            let safeName = URL(
-                fileURLWithPath: filename
-            ).lastPathComponent
-
-            let finalName = safeName.hasSuffix(".json")
-                ? safeName
-                : safeName + ".json"
+            let safeName = filename.hasSuffix(".json")
+                ? filename
+                : filename + ".json"
 
             let url = FileManager.default.temporaryDirectory
-                .appendingPathComponent(finalName)
+                .appendingPathComponent(safeName)
 
             do {
-
-                try Data(json.utf8).write(
-                    to: url,
-                    options: .atomic
-                )
+                var completeJSON = json
+                if var payload = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] {
+                    // The browser snapshot is authoritative for this Backup. Persist
+                    // it first, then embed the same complete snapshot in the file.
+                    if let storage = payload["storage"] as? [String: String] {
+                        let saved = persistWebStorage(["action": "replace", "data": storage])
+                        guard saved else {
+                            throw NSError(domain: "TKOBackup", code: 1, userInfo: [NSLocalizedDescriptionKey: "Local Storage ကို Native Storage ထဲ သိမ်းမရပါ။"])
+                        }
+                        payload["storageCount"] = storage.count
+                    }
+                    if let deliveryData = deliveryStore.backupData(),
+                       let deliveryObject = try? JSONSerialization.jsonObject(with: deliveryData) {
+                        payload["deliveryNote"] = deliveryObject
+                    }
+                    let output = try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
+                    completeJSON = String(data: output, encoding: .utf8) ?? json
+                }
+                try Data(completeJSON.utf8).write(to: url, options: .atomic)
 
                 let picker = UIDocumentPickerViewController(
                     forExporting: [url],
@@ -326,84 +502,41 @@ final class TKOWebViewController: UIViewController,
                 present(picker, animated: true)
 
             } catch {
-
                 showMessage(
                     "Backup Failed",
                     error.localizedDescription
                 )
             }
 
-        } else if action == "restore" {
-
-            showRestoreConfirmation()
-        }
-    }
-
-    // MARK: - Restore Confirmation
-
-    private func showRestoreConfirmation() {
-        let alert = UIAlertController(
-            title: "Restore Backup",
-            message: "Select your TKO backup JSON file. Restoring may replace existing data.",
-            preferredStyle: .alert
-        )
-
-        alert.addAction(
-            UIAlertAction(title: "Cancel", style: .cancel)
-        )
-
-        alert.addAction(
-            UIAlertAction(title: "Choose File", style: .default) { [weak self] _ in
-                self?.openRestorePicker()
-            }
-        )
-
-        // Present from the currently visible controller. This avoids a silent
-        // presentation failure if another controller is already being presented.
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-
-            var presenter: UIViewController = self
-            while let presented = presenter.presentedViewController {
-                presenter = presented
-            }
-
-            guard presenter.viewIfLoaded?.window != nil else {
-                print("TKO Restore error: no visible view controller for confirmation")
+        } else if action == "restoreDeliveryNote" {
+            guard let deliveryObject = body["data"],
+                  JSONSerialization.isValidJSONObject(deliveryObject),
+                  let deliveryJSON = try? JSONSerialization.data(withJSONObject: deliveryObject),
+                  let deliveryBackup = try? JSONDecoder.backup.decode(DeliveryBackup.self, from: deliveryJSON) else {
+                showMessage("Restore Failed", "Delivery Note backup data is invalid.")
                 return
             }
+            deliveryStore.restore(deliveryBackup)
+        } else if action == "restore" {
 
-            print("TKO Restore: showing confirmation popup")
-            presenter.present(alert, animated: true)
+            let picker = UIDocumentPickerViewController(
+                forOpeningContentTypes: [.json],
+                asCopy: true
+            )
+
+            picker.delegate = self
+            pendingRestore = true
+
+            present(picker, animated: true)
         }
     }
-
-    private func openRestorePicker() {
-
-        let picker = UIDocumentPickerViewController(
-            forOpeningContentTypes: [.json],
-            asCopy: true
-        )
-
-        picker.delegate = self
-        picker.allowsMultipleSelection = false
-
-        pendingRestore = true
-
-        present(picker, animated: true)
-    }
-
-    // MARK: - Document Picker
 
     func documentPicker(
         _ controller: UIDocumentPickerViewController,
         didPickDocumentsAt urls: [URL]
     ) {
 
-        guard let url = urls.first else {
-            pendingRestore = false
-            return
-        }
+        guard let url = urls.first else { return }
 
         if pendingRestore {
 
@@ -421,40 +554,44 @@ final class TKOWebViewController: UIViewController,
 
                 let data = try Data(contentsOf: url)
 
-                // Validate JSON before restoring.
-                let object = try JSONSerialization.jsonObject(
-                    with: data,
-                    options: [.fragmentsAllowed]
-                )
-
-                guard JSONSerialization.isValidJSONObject(object) else {
-                    throw NSError(
-                        domain: "TKORestore",
-                        code: 1,
-                        userInfo: [
-                            NSLocalizedDescriptionKey:
-                                "Invalid backup JSON structure."
-                        ]
-                    )
-                }
-
                 guard let json = String(
                     data: data,
                     encoding: .utf8
                 ) else {
-                    throw NSError(
-                        domain: "TKORestore",
-                        code: 2,
-                        userInfo: [
-                            NSLocalizedDescriptionKey:
-                                "Cannot read JSON as UTF-8."
-                        ]
+
+                    showMessage(
+                        "Restore Failed",
+                        "Invalid JSON file."
                     )
+
+                    return
                 }
 
-                pendingRestoreJSON = json
+                let encoded = try JSONSerialization.data(
+                    withJSONObject: json,
+                    options: [.fragmentsAllowed]
+                )
 
-                executeRestore(json)
+                let jsString = String(
+                    data: encoded,
+                    encoding: .utf8
+                ) ?? "\"\""
+
+                let javascript = """
+                if (typeof window.restoreBackupJsonFromAndroid === 'function') {
+                    window.restoreBackupJsonFromAndroid(\(jsString));
+                } else {
+                    alert('Restore function is not available.');
+                }
+                """
+
+                webView.evaluateJavaScript(javascript) {
+                    _, error in
+
+                    if let error = error {
+                        print("Restore JS error:", error)
+                    }
+                }
 
             } catch {
 
@@ -469,90 +606,7 @@ final class TKOWebViewController: UIViewController,
     func documentPickerWasCancelled(
         _ controller: UIDocumentPickerViewController
     ) {
-
         pendingRestore = false
-        pendingRestoreJSON = nil
-    }
-
-    // MARK: - Execute Restore
-
-    private func executeRestore(_ json: String) {
-
-        guard webView != nil else { return }
-
-        let encoded = try? JSONSerialization.data(
-            withJSONObject: json,
-            options: [.fragmentsAllowed]
-        )
-
-        guard let encoded = encoded,
-              let jsString = String(
-                data: encoded,
-                encoding: .utf8
-              ) else {
-
-            showMessage(
-                "Restore Failed",
-                "Could not prepare backup data."
-            )
-
-            return
-        }
-
-        let javascript = """
-        (function() {
-            if (typeof window.restoreBackupJsonFromAndroid === 'function') {
-                window.restoreBackupJsonFromAndroid(\(jsString));
-                return 'restore_called';
-            }
-
-            if (typeof window.restoreBackupJson === 'function') {
-                window.restoreBackupJson(\(jsString));
-                return 'restore_called';
-            }
-
-            return 'restore_function_missing';
-        })();
-        """
-
-        webView.evaluateJavaScript(javascript) {
-            [weak self] result, error in
-
-            guard let self = self else { return }
-
-            if let error = error {
-
-                self.pendingRestoreJSON = nil
-
-                self.showMessage(
-                    "Restore Failed",
-                    error.localizedDescription
-                )
-
-                return
-            }
-
-            let status = result as? String ?? ""
-
-            if status == "restore_function_missing" {
-
-                self.pendingRestoreJSON = nil
-
-                self.showMessage(
-                    "Restore Failed",
-                    "The HTML Restore function was not found. Please check restoreBackupJsonFromAndroid() in script.js."
-                )
-
-            } else {
-
-                self.pendingRestoreJSON = nil
-
-                self.showMessage(
-                    "Restore",
-                    "Restore function has been called. Please check your saved entries."
-                )
-            }
-        }
     }
 
     // MARK: - Text To Speech
@@ -572,7 +626,7 @@ final class TKOWebViewController: UIViewController,
         speech.speak(utterance)
     }
 
-    // MARK: - Share / Viber
+    // MARK: - Viber / Share
 
     private func handleShare(_ body: [String: Any]) {
 
@@ -583,36 +637,30 @@ final class TKOWebViewController: UIViewController,
                 dataURL[dataURL.index(after: comma)...]
             )
 
-            guard let data = Data(base64Encoded: base64) else {
-                showMessage("Share Failed", "Invalid image data.")
-                return
-            }
+            if let data = Data(base64Encoded: base64) {
 
-            let filename =
-                body["filename"] as? String ?? "TKO-Voucher.png"
+                let filename =
+                    body["filename"] as? String ?? "TKO-Voucher.png"
 
-            let safeName = URL(
-                fileURLWithPath: filename
-            ).lastPathComponent
+                let safeFilename = URL(fileURLWithPath: filename)
+                    .lastPathComponent
 
-            let url = FileManager.default.temporaryDirectory
-                .appendingPathComponent(safeName)
+                let url = FileManager.default.temporaryDirectory
+                    .appendingPathComponent(safeFilename)
 
-            do {
+                do {
 
-                try data.write(
-                    to: url,
-                    options: .atomic
-                )
+                    try data.write(to: url, options: .atomic)
 
-                presentShareSheet(items: [url])
+                    presentShareSheet(items: [url])
 
-            } catch {
+                } catch {
 
-                showMessage(
-                    "Share Failed",
-                    error.localizedDescription
-                )
+                    showMessage(
+                        "Share Failed",
+                        error.localizedDescription
+                    )
+                }
             }
 
         } else if let text = body["text"] as? String {
@@ -643,161 +691,130 @@ final class TKOWebViewController: UIViewController,
         present(activity, animated: true)
     }
 
-    // MARK: - Messages
+    // MARK: - Alert
 
     private func showMessage(
         _ title: String,
         _ message: String
     ) {
 
-        DispatchQueue.main.async {
-
-            let alert = UIAlertController(
-                title: title,
-                message: message,
-                preferredStyle: .alert
-            )
-
-            alert.addAction(
-                UIAlertAction(title: "OK", style: .default)
-            )
-
-            self.present(alert, animated: true)
-        }
-    }
-
-    private func showLoadError(_ message: String) {
-
-        showMessage(
-            "TKO Loading Error",
-            message
+        let alert = UIAlertController(
+            title: title,
+            message: message,
+            preferredStyle: .alert
         )
+
+        alert.addAction(
+            UIAlertAction(title: "OK", style: .default)
+        )
+
+        present(alert, animated: true)
     }
 
-    // MARK: - JavaScript Bridge
+    // MARK: - JavaScript Compatibility Bridge
 
     private static let bridgeScript = #"""
 
     (function () {
 
-        if (window.__tkoIOSBridgeInstalled) return;
+      if (window.__tkoIOSBridgeInstalled) return;
 
-        window.__tkoIOSBridgeInstalled = true;
+      window.__tkoIOSBridgeInstalled = true;
 
-        function post(name, payload) {
+      function post(name, payload) {
 
-            try {
+        try {
 
-                window.webkit.messageHandlers[name].postMessage(payload);
+          window.webkit.messageHandlers[name].postMessage(payload);
 
-            } catch (e) {
+        } catch (e) {
 
-                console.log('TKO iOS Bridge:', e);
+          console.log('TKO iOS Bridge:', e);
 
-            }
         }
+      }
 
-        // iOS: intercept the Restore File button before page-level click handlers.
-        // The original AndroidBackup.openRestoreFile() bridge remains available below.
-        document.addEventListener('click', function(event) {
-            var node = event.target;
-            var button = null;
+      window.TKODeliveryNote = {
+        open: function() {
+          post('tkoDeliveryNote', {action: 'open'});
+        }
+      };
 
-            // Walk up from the tapped icon/text to find its button.
-            while (node && node !== document) {
-                if (node.tagName && String(node.tagName).toLowerCase() === 'button') {
-                    button = node;
-                    break;
-                }
-                node = node.parentElement;
-            }
+      window.TKOAunglan = {
+        open: function() {
+          post('tkoAunglan', {action: 'open'});
+        }
+      };
 
-            if (!button) return;
+      window.AndroidBackup = {
 
-            var inlineAction = button.getAttribute('onclick') || '';
-            var buttonText = (button.textContent || '').trim().toLowerCase();
-            var isRestoreButton =
-                inlineAction.indexOf('openRestoreFilePicker') !== -1 ||
-                buttonText.indexOf('restore file') !== -1;
+        saveBackup: function(filename, json) {
 
-            if (!isRestoreButton) return;
+          post('tkoBackup', {
+            action: 'save',
+            filename: filename || 'TKO-Backup.json',
+            json: json || '{}'
+          });
 
-            event.preventDefault();
-            event.stopPropagation();
-            if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+        },
 
-            console.log('TKO iOS: Restore File button intercepted');
-            post('tkoBackup', { action: 'restore' });
-        }, true);
+        openRestoreFile: function() {
+          post('tkoBackup', { action: 'restore' });
+        },
 
-        window.AndroidBackup = {
+        restoreDeliveryNote: function(data) {
+          post('tkoBackup', { action: 'restoreDeliveryNote', data: data || {} });
+        }
+      };
 
-            saveBackup: function(filename, json) {
+      window.AndroidTTS = {
 
-                post('tkoBackup', {
-                    action: 'save',
-                    filename: filename || 'TKO-Backup.json',
-                    json: json || '{}'
-                });
+        speak: function(text) {
 
-            },
+          post('tkoTTS', {
+            text: String(text || '')
+          });
 
-            openRestoreFile: function() {
+        }
+      };
 
-                post('tkoBackup', {
-                    action: 'restore'
-                });
+      window.AndroidViber = {
 
-            }
-        };
+        shareToViber: function(text) {
+          post('tkoShare', {text: String(text || '')});
+        },
 
-        window.AndroidTTS = {
+        shareText: function(text) {
+          post('tkoShare', {text: String(text || '')});
+        },
 
-            speak: function(text) {
+        share: function(text) {
+          post('tkoShare', {text: String(text || '')});
+        },
 
-                post('tkoTTS', {
-                    text: String(text || '')
-                });
+        openViber: function(text) {
+          post('tkoShare', {text: String(text || '')});
+        },
 
-            }
-        };
+        shareImageToViber: function(dataURL, filename, caption) {
 
-        window.AndroidViber = {
+          post('tkoShare', {
+            dataURL: dataURL,
+            filename: filename || 'TKO-Voucher.png',
+            caption: caption || ''
+          });
 
-            shareToViber: function(text) {
-                post('tkoShare', {text: String(text || '')});
-            },
+        }
+      };
 
-            shareText: function(text) {
-                post('tkoShare', {text: String(text || '')});
-            },
+      window.AndroidNotifications = {
 
-            share: function(text) {
-                post('tkoShare', {text: String(text || '')});
-            },
+        updatePendingTodoCount: function(count) {
 
-            openViber: function(text) {
-                post('tkoShare', {text: String(text || '')});
-            },
+          // Notification integration can be added separately.
 
-            shareImageToViber: function(dataURL, filename, caption) {
-
-                post('tkoShare', {
-                    dataURL: dataURL,
-                    filename: filename || 'TKO-Voucher.png',
-                    caption: caption || ''
-                });
-
-            }
-        };
-
-        window.AndroidNotifications = {
-
-            updatePendingTodoCount: function(count) {
-                // Kept for original HTML compatibility.
-            }
-
-        };
+        }
+      };
 
     })();
 
