@@ -424,10 +424,13 @@ final class TKOWebViewController: UIViewController,
             values.removeAll()
         case "merge", "snapshot":
             guard let incoming = body["data"] as? [String: String] else { return }
-            // A lifecycle snapshot must never erase an already durable native copy.
-            // Merge incoming values instead; this protects data if WebKit returns
-            // a partial/empty snapshot while the app is transitioning to background.
+            // Lifecycle snapshots merge to protect against partial WebKit snapshots.
             incoming.forEach { values[$0.key] = $0.value }
+        case "replace":
+            // An explicit user Restore is authoritative: remove keys absent from
+            // the backup so deleted/old values cannot reappear at next launch.
+            guard let incoming = body["data"] as? [String: String] else { return }
+            values = incoming
         default:
             return
         }
