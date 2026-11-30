@@ -1,25 +1,23 @@
-# TKO iOS — Original HTML app in WKWebView
+# TKO iOS — repaired GitHub Actions project
 
-This project packages the supplied original TKO web app (`index.html`, `script.js`, `style.css`, and `night-background.png`) inside an iOS WKWebView. It does not replace the HTML interface with a new SwiftUI interface.
+This project is reconstructed from the supplied TKO IPA. The original web app files are kept unchanged.
 
-## GitHub repository layout
+## Important fix
 
-Upload the contents of this folder to the root of `tko80/TKO-iOS`:
+The previous build did not reliably copy the `WebApp` directory into the installed iOS app, causing the “TKO files not found” message. This project now adds `index.html`, `script.js`, `style.css`, and `night-background.png` as four explicit XcodeGen resources. The SwiftUI WKWebView first loads `index.html` from the app bundle root and grants read access to the bundle so its relative CSS, JavaScript, and image paths work.
 
-- `.github/workflows/ios-ipa.yml`
-- `project.yml`
-- `TKO/App/` (SwiftUI app shell and iOS bridges)
-- `TKO/WebApp/` (original HTML/CSS/JavaScript and background image)
+## Repository layout
 
-For a clean replacement, remove the previous `TKO` folder and `project.yml` first, then upload these new ones. Keep the workflow path shown above.
+Keep `project.yml` at the repository root and the workflow at `.github/workflows/ios-ipa.yml`. Upload the contents of this ZIP (not the containing folder) to the repository root.
 
-## iOS integrations
+## Build
 
-- Local HTML app and its JavaScript run inside WKWebView.
-- WKWebView's persistent website data store is used for web storage.
-- Backup uses the iOS document export picker.
-- Restore uses the iOS document picker and calls the existing `restoreBackupJsonFromAndroid` JavaScript function.
-- Text-to-speech uses AVSpeechSynthesizer.
-- Text and voucher-image sharing use the iOS share sheet (Viber may appear if installed and supported by iOS).
+1. Commit all files to the `main` branch.
+2. Open Actions → Build TKO iOS IPA → Run workflow.
+3. Download the `TKO-unsigned-IPA` artifact from a successful run.
+4. Extract the artifact ZIP to get `TKO-unsigned.ipa`.
+5. Install/sign it with Sideloadly.
 
-Some web features that depend on external services still require their original valid configuration and network access. This workflow creates an **unsigned IPA**; install it with Sideloadly using your Apple ID. A free Apple ID has signing/refresh limits.
+Bundle ID: `com.tinwinko.tko.ios`  
+Minimum iOS: 16.0  
+The IPA is unsigned and must be signed with Sideloadly.

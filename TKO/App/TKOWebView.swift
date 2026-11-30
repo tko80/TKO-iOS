@@ -17,29 +17,34 @@ struct TKOHomeView: UIViewRepresentable {
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.allowsBackForwardNavigationGestures = false
 
-        // Resolve the bundled WebApp folder directly. This avoids relying on
-        // a guessed resourceURL path and grants access to local CSS/JS/images.
-        if let indexURL = Bundle.main.url(
-            forResource: "index",
-            withExtension: "html",
-            subdirectory: "WebApp"
-        ) {
-            let webAppFolder = indexURL.deletingLastPathComponent()
-            webView.loadFileURL(indexURL, allowingReadAccessTo: webAppFolder)
-        } else if let indexURL = Bundle.main.url(forResource: "index", withExtension: "html") {
-            // Fallback for builds that flatten the WebApp resource folder.
+        // The project copies the four web files individually into the app
+        // bundle root, so this is the primary and deterministic lookup.
+        if let indexURL = Bundle.main.url(forResource: "index", withExtension: "html") {
             webView.loadFileURL(indexURL, allowingReadAccessTo: Bundle.main.bundleURL)
+        } else if let webFolder = Bundle.main.resourceURL?.appendingPathComponent("WebApp", isDirectory: true) {
+            // Compatibility fallback if a build preserves the WebApp folder.
+            let indexURL = webFolder.appendingPathComponent("index.html")
+            if FileManager.default.fileExists(atPath: indexURL.path) {
+                webView.loadFileURL(indexURL, allowingReadAccessTo: webFolder)
+            } else {
+                showMissingFiles(in: webView)
+            }
         } else {
-            let message = """
-            <html><body style='font-family:-apple-system;padding:28px;color:#222'>
-            <h2>TKO files not found</h2>
-            <p>The app could not find WebApp/index.html inside the installed app.</p>
-            <p>Please check that the WebApp folder is included in the Xcode project resources.</p>
-            </body></html>
-            """
-            webView.loadHTMLString(message, baseURL: Bundle.main.bundleURL)
+            showMissingFiles(in: webView)
         }
         return webView
+    }
+
+    private func showMissingFiles(in webView: WKWebView) {
+        let html = """
+        <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+        <body style="font-family:-apple-system;padding:28px;color:#222">
+        <h2>TKO HTML file not found</h2>
+        <p>The build did not copy index.html into the app bundle.</p>
+        <p>Please check the GitHub project resources and rebuild the IPA.</p>
+        </body></html>
+        """
+        webView.loadHTMLString(html, baseURL: Bundle.main.bundleURL)
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {}
@@ -48,7 +53,6 @@ struct TKOHomeView: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             print("TKO WebView navigation failed: \(error.localizedDescription)")
         }
-
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             print("TKO WebView provisional navigation failed: \(error.localizedDescription)")
         }
