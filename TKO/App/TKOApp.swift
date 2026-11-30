@@ -4,7 +4,7 @@ import SwiftUI
 struct TKOApp: App {
     var body: some Scene {
         WindowGroup {
-            TKOWebViewScreen()
+            TKOHomeView()
                 .ignoresSafeArea()
         }
     }

@@ -1335,6 +1335,21 @@ ul {
     padding: 0;
 }
 
+/* 👍 လက်မ Effect */
+.thumb-up {
+    font-size: 120px;
+    position: fixed;
+    top: 40%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    animation: fadeOut 2s forwards;
+}
+
+@keyframes fadeOut {
+    0% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.8; transform: scale(1.2); }
+    100% { opacity: 0; transform: scale(1.5); }
+}
 .check-container {
     display: flex;
     align-items: center; /* Checkbox, Name, Quantity တန်းညီစေမယ် */
@@ -1556,21 +1571,41 @@ li {
 .top-buttons button:nth-child(2) { background-color: #007bff; color: white; } /* New Company */
 top-buttons button:nth-child(3) { background-color: #ffc107; color: black; } /* Notes */
 /* ✅ Save Notes & Back Button ကို တစ်တန်းတည်း row အနေနဲ့ ထားမယ် */
-
+.notes-buttons {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 10px;
+}
 
 
 .notes-buttons button:nth-child(2):hover {
     background-color: #c82333; /* ✅ Hover Effect */
 }
 /* ✅ Shield Box (Popup) */
-
+.shield-box {
+    display: none;
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(0, 0, 0, 0.5);
+    justify-content: center;
+    align-items: center;
+    z-index: 1000;
+}
 
 
 
 
 
 /* ✅ Navigation Buttons */
-
+.company-navigation {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 10px;
+}
 
 
 
@@ -2056,6 +2091,31 @@ body.dark-mode {
     0%   { transform: translateX(0); }
     100% { transform: translateX(-100%); }
   }
+  /* ✅ Smooth Floating Animation for Thumb Up */
+@keyframes floatUp {
+    0% { 
+      transform: translate(-50%, -50%) scale(0.8);
+      opacity: 0;
+    }
+    20% { 
+      transform: translate(-50%, -60%) scale(1.1);
+      opacity: 1;
+    }
+    80% { 
+      transform: translate(-50%, -70%) scale(1.1);
+      opacity: 1;
+    }
+    100% { 
+      transform: translate(-50%, -80%) scale(1.5);
+      opacity: 0;
+    }
+  }
+  
+  .thumb-up {
+    animation: floatUp 1.5s ease-out forwards;
+    z-index: 1000;
+  }
+  
   /* ✅ Button Click Animation */
   button {
     transition: all 0.3s ease;
@@ -2394,7 +2454,12 @@ body.dark-mode {
 }
 
 /* ✅ Calculator Buttons Grid */
-
+.calc-buttons {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    width: 100%;
+}
 
 /* ✅ Individual Buttons */
 .calc-buttons button {
@@ -2490,24 +2555,36 @@ body.dark-mode {
     font-weight: bold;
 }
 /* ✅ Number Buttons */
-
+.num-btn {
+    background-color: #007bff;
+    color: white;
+}
 
 .num-btn:hover {
     background-color: #0056b3;
 }
 
 /* ✅ Operator Buttons (+ − × ÷) */
-
+.op-btn {
+    background-color: #ff9800;
+    color: white;
+}
 
 
 
 /* ✅ Equal Button (=) */
-
+.equal-btn {
+    background-color: #4caf50;
+    color: white;
+}
 
 
 
 /* ✅ Clear Button (C) */
-
+.clear-btn {
+    background-color: #f44336;
+    color: white;
+}
 
 
 .num-btn {
@@ -2644,7 +2721,11 @@ table th, table td {
     cursor: pointer;
 }
 
-
+.tab-active {
+    background: #007bff;
+    color: white;
+    border-radius: 4px;
+}
 
 .popup-buttons {
     margin-top: 10px;
@@ -6471,7 +6552,9 @@ label[for="town"] {
     letter-spacing: 1.2px !important;
 }
 
-
+.tko-voucher-heading span:last-child {
+    text-align: right !important;
+}
 
 .tko-voucher-list {
     padding: 0 34px !important;
