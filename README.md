@@ -21,3 +21,8 @@ Keep `project.yml` at the repository root and the workflow at `.github/workflows
 Bundle ID: `com.tinwinko.tko.ios`  
 Minimum iOS: 16.0  
 The IPA is unsigned and must be signed with Sideloadly.
+
+
+## WebApp bundle verification
+
+The GitHub Actions workflow explicitly copies the complete `TKO/WebApp/` directory into `Payload/TKO.app/WebApp/` after Xcode build and verifies all four required files in the final IPA. The app loads `WebApp/index.html` from that exact bundle path.

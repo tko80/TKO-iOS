@@ -21,14 +21,6 @@ targets:
     sources:
       - path: TKO/App
       - path: TKO/Assets.xcassets
-    resources:
-      # Add each web file as an individual bundle resource. This avoids
-      # XcodeGen folder-reference ambiguity that caused WebApp/index.html
-      # not to be copied into the installed .app.
-      - path: TKO/WebApp/index.html
-      - path: TKO/WebApp/script.js
-      - path: TKO/WebApp/style.css
-      - path: TKO/WebApp/night-background.png
     settings:
       base:
         PRODUCT_NAME: TKO

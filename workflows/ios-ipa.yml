@@ -33,9 +33,26 @@ jobs:
         run: |
           APP_PATH="build/Build/Products/Release-iphoneos/TKO.app"
           test -d "$APP_PATH"
+          # Copy the complete web app as a real WebApp folder inside TKO.app.
+          rm -rf "$APP_PATH/WebApp"
+          mkdir -p "$APP_PATH/WebApp"
+          cp -R TKO/WebApp/. "$APP_PATH/WebApp/"
+
+          # Fail the build if any required web asset is missing.
+          test -s "$APP_PATH/WebApp/index.html"
+          test -s "$APP_PATH/WebApp/script.js"
+          test -s "$APP_PATH/WebApp/style.css"
+          test -s "$APP_PATH/WebApp/night-background.png"
+
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/TKO.app
           zip -qr TKO-unsigned.ipa Payload
+
+          # Verify the final IPA itself contains the required files.
+          unzip -l TKO-unsigned.ipa | grep -F 'Payload/TKO.app/WebApp/index.html'
+          unzip -l TKO-unsigned.ipa | grep -F 'Payload/TKO.app/WebApp/script.js'
+          unzip -l TKO-unsigned.ipa | grep -F 'Payload/TKO.app/WebApp/style.css'
+          unzip -l TKO-unsigned.ipa | grep -F 'Payload/TKO.app/WebApp/night-background.png'
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4

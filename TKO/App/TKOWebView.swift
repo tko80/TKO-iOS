@@ -17,18 +17,15 @@ struct TKOHomeView: UIViewRepresentable {
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.allowsBackForwardNavigationGestures = false
 
-        // The project copies the four web files individually into the app
-        // bundle root, so this is the primary and deterministic lookup.
-        if let indexURL = Bundle.main.url(forResource: "index", withExtension: "html") {
-            webView.loadFileURL(indexURL, allowingReadAccessTo: Bundle.main.bundleURL)
-        } else if let webFolder = Bundle.main.resourceURL?.appendingPathComponent("WebApp", isDirectory: true) {
-            // Compatibility fallback if a build preserves the WebApp folder.
-            let indexURL = webFolder.appendingPathComponent("index.html")
-            if FileManager.default.fileExists(atPath: indexURL.path) {
-                webView.loadFileURL(indexURL, allowingReadAccessTo: webFolder)
-            } else {
-                showMissingFiles(in: webView)
-            }
+        // The GitHub workflow copies TKO/WebApp into the app bundle as WebApp/.
+        let webFolder = Bundle.main.bundleURL.appendingPathComponent("WebApp", isDirectory: true)
+        let folderIndex = webFolder.appendingPathComponent("index.html")
+        let rootIndex = Bundle.main.bundleURL.appendingPathComponent("index.html")
+
+        if FileManager.default.fileExists(atPath: folderIndex.path) {
+            webView.loadFileURL(folderIndex, allowingReadAccessTo: webFolder)
+        } else if FileManager.default.fileExists(atPath: rootIndex.path) {
+            webView.loadFileURL(rootIndex, allowingReadAccessTo: Bundle.main.bundleURL)
         } else {
             showMissingFiles(in: webView)
         }
