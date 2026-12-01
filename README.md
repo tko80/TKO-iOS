@@ -1,28 +1,31 @@
-# TKO iOS — repaired GitHub Actions project
+# TKO iOS GitHub Build
 
-This project is reconstructed from the supplied TKO IPA. The original web app files are kept unchanged.
+## Repository layout (important)
 
-## Important fix
+The repository root must contain `project.yml`, `TKO/`, and `.github/` directly:
 
-The previous build did not reliably copy the `WebApp` directory into the installed iOS app, causing the “TKO files not found” message. This project now adds `index.html`, `script.js`, `style.css`, and `night-background.png` as four explicit XcodeGen resources. The SwiftUI WKWebView first loads `index.html` from the app bundle root and grants read access to the bundle so its relative CSS, JavaScript, and image paths work.
+```text
+project.yml
+TKO/
+  App/
+  Assets.xcassets/
+  WebApp/
+    index.html
+    script.js
+    style.css
+    night-background.png
+.github/
+  workflows/
+    ios-ipa.yml
+```
 
-## Repository layout
-
-Keep `project.yml` at the repository root and the workflow at `.github/workflows/ios-ipa.yml`. Upload the contents of this ZIP (not the containing folder) to the repository root.
+Do **not** upload the enclosing `TKO-GitHub-Project-Final` folder as one nested folder. Upload the contents inside it to the GitHub repository root.
 
 ## Build
 
-1. Commit all files to the `main` branch.
-2. Open Actions → Build TKO iOS IPA → Run workflow.
-3. Download the `TKO-unsigned-IPA` artifact from a successful run.
-4. Extract the artifact ZIP to get `TKO-unsigned.ipa`.
-5. Install/sign it with Sideloadly.
+Open **Actions → Build TKO iOS IPA → Run workflow**. The workflow checks the four web files in the repository, then XcodeGen copies `TKO/WebApp` into `TKO.app/WebApp` as a folder resource. The workflow fails with a diagnostic listing if `index.html` is not in the app bundle. It also verifies the final IPA contains all four files.
 
-Bundle ID: `com.tinwinko.tko.ios`  
-Minimum iOS: 16.0  
-The IPA is unsigned and must be signed with Sideloadly.
+Bundle identifier: `com.tinwinko.tko.ios`  
+Minimum iOS: 16.0
 
-
-## WebApp bundle verification
-
-The GitHub Actions workflow explicitly copies the complete `TKO/WebApp/` directory into `Payload/TKO.app/WebApp/` after Xcode build and verifies all four required files in the final IPA. The app loads `WebApp/index.html` from that exact bundle path.
+This project has not been run on a physical iPhone in this environment. An unsigned IPA still requires signing with Sideloadly before installation.

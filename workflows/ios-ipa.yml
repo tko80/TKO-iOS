@@ -12,14 +12,25 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Check project files
+        run: |
+          set -euo pipefail
+          echo "Repository root: $GITHUB_WORKSPACE"
+          test -f project.yml || { echo "ERROR: project.yml must be in repository root"; exit 1; }
+          test -s TKO/WebApp/index.html || { echo "ERROR: TKO/WebApp/index.html is missing"; find . -maxdepth 5 -type f | sort; exit 1; }
+          test -s TKO/WebApp/script.js
+          test -s TKO/WebApp/style.css
+          test -s TKO/WebApp/night-background.png
+
       - name: Install XcodeGen
         run: brew install xcodegen
 
       - name: Generate Xcode project
-        run: xcodegen generate
+        run: xcodegen generate --spec project.yml
 
       - name: Build unsigned app
         run: |
+          set -euo pipefail
           xcodebuild \
             -project TKO.xcodeproj \
             -scheme TKO \
@@ -29,26 +40,25 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
-      - name: Package unsigned IPA
+      - name: Verify app bundle resources
         run: |
+          set -euo pipefail
           APP_PATH="build/Build/Products/Release-iphoneos/TKO.app"
           test -d "$APP_PATH"
-          # Copy the complete web app as a real WebApp folder inside TKO.app.
-          rm -rf "$APP_PATH/WebApp"
-          mkdir -p "$APP_PATH/WebApp"
-          cp -R TKO/WebApp/. "$APP_PATH/WebApp/"
-
-          # Fail the build if any required web asset is missing.
-          test -s "$APP_PATH/WebApp/index.html"
+          echo "Checking resources in: $APP_PATH"
+          test -s "$APP_PATH/WebApp/index.html" || { echo "ERROR: index.html missing from TKO.app"; find "$APP_PATH" -maxdepth 4 -type f | sort; exit 1; }
           test -s "$APP_PATH/WebApp/script.js"
           test -s "$APP_PATH/WebApp/style.css"
           test -s "$APP_PATH/WebApp/night-background.png"
+          echo "SUCCESS: all WebApp files are inside TKO.app"
 
+      - name: Package and verify IPA
+        run: |
+          set -euo pipefail
+          APP_PATH="build/Build/Products/Release-iphoneos/TKO.app"
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/TKO.app
-          zip -qr TKO-unsigned.ipa Payload
-
-          # Verify the final IPA itself contains the required files.
+          /usr/bin/ditto -c -k --sequesterRsrc --keepParent Payload TKO-unsigned.ipa
           unzip -l TKO-unsigned.ipa | grep -F 'Payload/TKO.app/WebApp/index.html'
           unzip -l TKO-unsigned.ipa | grep -F 'Payload/TKO.app/WebApp/script.js'
           unzip -l TKO-unsigned.ipa | grep -F 'Payload/TKO.app/WebApp/style.css'

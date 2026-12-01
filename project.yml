@@ -21,6 +21,9 @@ targets:
     sources:
       - path: TKO/App
       - path: TKO/Assets.xcassets
+    resources:
+      - path: TKO/WebApp
+        type: folder
     settings:
       base:
         PRODUCT_NAME: TKO
