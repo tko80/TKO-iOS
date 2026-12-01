@@ -12,12 +12,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check project files
+      - name: Verify source files
         run: |
           set -euo pipefail
-          echo "Repository root: $GITHUB_WORKSPACE"
-          test -f project.yml || { echo "ERROR: project.yml must be in repository root"; exit 1; }
-          test -s TKO/WebApp/index.html || { echo "ERROR: TKO/WebApp/index.html is missing"; find . -maxdepth 5 -type f | sort; exit 1; }
+          test -s TKO/WebApp/index.html
           test -s TKO/WebApp/script.js
           test -s TKO/WebApp/style.css
           test -s TKO/WebApp/night-background.png
@@ -31,31 +29,35 @@ jobs:
       - name: Build unsigned app
         run: |
           set -euo pipefail
-          xcodebuild \
-            -project TKO.xcodeproj \
-            -scheme TKO \
-            -configuration Release \
-            -sdk iphoneos \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
+          xcodebuild \\
+            -project TKO.xcodeproj \\
+            -scheme TKO \\
+            -configuration Release \\
+            -sdk iphoneos \\
+            -derivedDataPath build \\
+            CODE_SIGNING_ALLOWED=NO \\
             build
 
-      - name: Verify app bundle resources
+      - name: Explicitly copy WebApp into app bundle
         run: |
           set -euo pipefail
           APP_PATH="build/Build/Products/Release-iphoneos/TKO.app"
           test -d "$APP_PATH"
-          echo "Checking resources in: $APP_PATH"
-          test -s "$APP_PATH/WebApp/index.html" || { echo "ERROR: index.html missing from TKO.app"; find "$APP_PATH" -maxdepth 4 -type f | sort; exit 1; }
+          mkdir -p "$APP_PATH/WebApp"
+          ditto TKO/WebApp "$APP_PATH/WebApp"
+          echo "App bundle resource listing:"
+          find "$APP_PATH/WebApp" -maxdepth 1 -type f -print
+          test -s "$APP_PATH/WebApp/index.html"
           test -s "$APP_PATH/WebApp/script.js"
           test -s "$APP_PATH/WebApp/style.css"
           test -s "$APP_PATH/WebApp/night-background.png"
-          echo "SUCCESS: all WebApp files are inside TKO.app"
+          echo "SUCCESS: WebApp copied and verified."
 
       - name: Package and verify IPA
         run: |
           set -euo pipefail
           APP_PATH="build/Build/Products/Release-iphoneos/TKO.app"
+          rm -rf Payload
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/TKO.app
           /usr/bin/ditto -c -k --sequesterRsrc --keepParent Payload TKO-unsigned.ipa

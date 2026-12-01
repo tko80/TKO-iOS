@@ -17,15 +17,20 @@ struct TKOHomeView: UIViewRepresentable {
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.allowsBackForwardNavigationGestures = false
 
-        // The GitHub workflow copies TKO/WebApp into the app bundle as WebApp/.
-        let webFolder = Bundle.main.bundleURL.appendingPathComponent("WebApp", isDirectory: true)
-        let folderIndex = webFolder.appendingPathComponent("index.html")
-        let rootIndex = Bundle.main.bundleURL.appendingPathComponent("index.html")
+        // Search both the expected resource folder and the app bundle root.
+        let bundle = Bundle.main
+        let candidates: [URL?] = [
+            bundle.url(forResource: "index", withExtension: "html", subdirectory: "WebApp"),
+            bundle.resourceURL?.appendingPathComponent("WebApp", isDirectory: true)
+                .appendingPathComponent("index.html"),
+            bundle.url(forResource: "index", withExtension: "html")
+        ]
 
-        if FileManager.default.fileExists(atPath: folderIndex.path) {
-            webView.loadFileURL(folderIndex, allowingReadAccessTo: webFolder)
-        } else if FileManager.default.fileExists(atPath: rootIndex.path) {
-            webView.loadFileURL(rootIndex, allowingReadAccessTo: Bundle.main.bundleURL)
+        if let indexURL = candidates.compactMap({ $0 }).first(where: {
+            FileManager.default.fileExists(atPath: $0.path)
+        }) {
+            let readAccessURL = indexURL.deletingLastPathComponent()
+            webView.loadFileURL(indexURL, allowingReadAccessTo: readAccessURL)
         } else {
             showMissingFiles(in: webView)
         }
@@ -37,8 +42,8 @@ struct TKOHomeView: UIViewRepresentable {
         <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head>
         <body style="font-family:-apple-system;padding:28px;color:#222">
         <h2>TKO HTML file not found</h2>
-        <p>The build did not copy index.html into the app bundle.</p>
-        <p>Please check the GitHub project resources and rebuild the IPA.</p>
+        <p>index.html is missing from the installed app resources.</p>
+        <p>Please rebuild using the latest GitHub Actions workflow.</p>
         </body></html>
         """
         webView.loadHTMLString(html, baseURL: Bundle.main.bundleURL)
@@ -50,6 +55,7 @@ struct TKOHomeView: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             print("TKO WebView navigation failed: \(error.localizedDescription)")
         }
+
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             print("TKO WebView provisional navigation failed: \(error.localizedDescription)")
         }
