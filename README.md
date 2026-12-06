@@ -1,31 +1,25 @@
-# TKO iOS GitHub Build
+# TKO iOS — Original HTML app in WKWebView
 
-## Repository layout (important)
+This project packages the supplied original TKO web app (`index.html`, `script.js`, `style.css`, and `night-background.png`) inside an iOS WKWebView. It does not replace the HTML interface with a new SwiftUI interface.
 
-The repository root must contain `project.yml`, `TKO/`, and `.github/` directly:
+## GitHub repository layout
 
-```text
-project.yml
-TKO/
-  App/
-  Assets.xcassets/
-  WebApp/
-    index.html
-    script.js
-    style.css
-    night-background.png
-.github/
-  workflows/
-    ios-ipa.yml
-```
+Upload the contents of this folder to the root of `tko80/TKO-iOS`:
 
-Do **not** upload the enclosing `TKO-GitHub-Project-Final` folder as one nested folder. Upload the contents inside it to the GitHub repository root.
+- `.github/workflows/ios-ipa.yml`
+- `project.yml`
+- `TKO/App/` (SwiftUI app shell and iOS bridges)
+- `TKO/WebApp/` (original HTML/CSS/JavaScript and background image)
 
-## Build
+For a clean replacement, remove the previous `TKO` folder and `project.yml` first, then upload these new ones. Keep the workflow path shown above.
 
-Open **Actions → Build TKO iOS IPA → Run workflow**. The workflow checks the four web files in the repository, then XcodeGen copies `TKO/WebApp` into `TKO.app/WebApp` as a folder resource. The workflow fails with a diagnostic listing if `index.html` is not in the app bundle. It also verifies the final IPA contains all four files.
+## iOS integrations
 
-Bundle identifier: `com.tinwinko.tko.ios`  
-Minimum iOS: 16.0
+- Local HTML app and its JavaScript run inside WKWebView.
+- WKWebView's persistent website data store is used for web storage.
+- Backup uses the iOS document export picker.
+- Restore uses the iOS document picker and calls the existing `restoreBackupJsonFromAndroid` JavaScript function.
+- Text-to-speech uses AVSpeechSynthesizer.
+- Text and voucher-image sharing use the iOS share sheet (Viber may appear if installed and supported by iOS).
 
-This project has not been run on a physical iPhone in this environment. An unsigned IPA still requires signing with Sideloadly before installation.
+Some web features that depend on external services still require their original valid configuration and network access. This workflow creates an **unsigned IPA**; install it with Sideloadly using your Apple ID. A free Apple ID has signing/refresh limits.
