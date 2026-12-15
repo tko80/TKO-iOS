@@ -722,6 +722,11 @@ button:active { transform:scale(.98); }
 
 
 /* Dedicated debt ledger */
+.debt-direction-tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 14px}
+.debt-direction-tabs button{min-height:44px;border:1px solid #dbe4f2;border-radius:12px;background:#f5f7fb;color:#53647f;font-weight:800}
+.debt-direction-tabs button.active{background:#1d4ed8;color:#fff;border-color:#1d4ed8;box-shadow:0 5px 13px rgba(29,78,216,.18)}
+.debt-direction-tabs button[data-debt-direction="payable"].active{background:#b45309;border-color:#b45309;box-shadow:0 5px 13px rgba(180,83,9,.18)}
+
 .debt-hero{padding:18px;border-radius:19px;background:linear-gradient(135deg,#102d68,#2358c8 62%,#13a6c2);color:#fff;box-shadow:0 10px 24px rgba(25,73,164,.18);margin-bottom:14px}
 .debt-hero-label{font-size:.76rem;opacity:.82;font-weight:700;letter-spacing:.04em}
 .debt-total{font-size:1.85rem;font-weight:850;letter-spacing:-.04em;margin:3px 0 13px}
@@ -991,12 +996,16 @@ input:focus,select:focus,textarea:focus{border-color:#2698d8!important;box-shado
 
 <!-- Tab 4: Dedicated Debt Ledger -->
 <div class="tab-pane" id="tab-debts">
+  <div class="debt-direction-tabs" role="group" aria-label="Debt direction">
+    <button type="button" class="active" data-debt-direction="receivable">ရရန် (To Receive)</button>
+    <button type="button" data-debt-direction="payable">ပေးရန် (To Pay)</button>
+  </div>
   <div class="debt-hero">
     <div class="debt-hero-label">TOTAL OUTSTANDING DEBT</div>
     <div class="debt-total" id="debtOutstanding">0 MMK</div>
     <div class="debt-stats">
-      <div class="debt-stat"><small>Total lent / owed</small><strong id="debtTotalAmount">0 MMK</strong></div>
-      <div class="debt-stat"><small>Total received</small><strong id="debtTotalPaid">0 MMK</strong></div>
+      <div class="debt-stat"><small id="debtTotalAmountLabel">Total to receive</small><strong id="debtTotalAmount">0 MMK</strong></div>
+      <div class="debt-stat"><small id="debtTotalPaidLabel">Total received</small><strong id="debtTotalPaid">0 MMK</strong></div>
       <div class="debt-stat"><small>Open accounts</small><strong id="debtOpenCount">0</strong></div>
       <div class="debt-stat"><small>Settled accounts</small><strong id="debtSettledCount">0</strong></div>
     </div>
@@ -1963,6 +1972,30 @@ updateElement.remove();
 
 // Dedicated Debt Ledger (independent from daily cargo records)
 let debtEntries = JSON.parse(localStorage.getItem('cargoDebtEntries') || '[]');
+// Older saved entries are treated as receivable, preserving existing data.
+debtEntries = debtEntries.map(entry => ({...entry, direction: entry.direction || 'receivable'}));
+let currentDebtDirection = 'receivable';
+function setDebtDirection(direction){
+  currentDebtDirection = direction === 'payable' ? 'payable' : 'receivable';
+  document.querySelectorAll('[data-debt-direction]').forEach(button => {
+    button.classList.toggle('active', button.dataset.debtDirection === currentDebtDirection);
+  });
+  const isPayable = currentDebtDirection === 'payable';
+  document.querySelector('.debt-hero-label').textContent = isPayable ? 'TOTAL TO PAY' : 'TOTAL TO RECEIVE';
+  document.getElementById('debtFormTitle').textContent = isPayable ? 'Add Payable Record' : 'Add Receivable Record';
+  document.querySelector('#debtForm .debt-field:nth-child(2) label').textContent = isPayable ? 'Amount to pay (MMK) *' : 'Amount to receive (MMK) *';
+  document.getElementById('debtTotalAmountLabel').textContent = isPayable ? 'Total to pay' : 'Total to receive';
+  document.getElementById('debtTotalPaidLabel').textContent = isPayable ? 'Total paid' : 'Total received';
+  document.querySelector('#debtList').closest('.card').querySelector('h2').textContent = isPayable ? 'Payable Accounts' : 'Receivable Accounts';
+  renderDebtList();
+}
+document.querySelectorAll('[data-debt-direction]').forEach(button => {
+  button.addEventListener('click', () => {
+    if (editingDebtId) resetDebtForm();
+    setDebtDirection(button.dataset.debtDirection);
+  });
+});
+
 let editingDebtId = null;
 const debtForm = document.getElementById('debtForm');
 const debtNameInput = document.getElementById('debtName');
@@ -2006,18 +2039,19 @@ function saveDebtEntries(){ localStorage.setItem('cargoDebtEntries',JSON.stringi
 function debtPaid(entry){ return (entry.payments||[]).reduce((sum,p)=>sum+(Number(p.amount)||0),0); }
 function debtStatus(entry){ const balance=Math.max(0,Number(entry.amount)-debtPaid(entry)); return balance<=0?'settled':debtPaid(entry)>0?'partial':'open'; }
 function updateDebtSummary(){
-  const total=debtEntries.reduce((s,e)=>s+(Number(e.amount)||0),0);
-  const paid=debtEntries.reduce((s,e)=>s+debtPaid(e),0);
+  const directionEntries=debtEntries.filter(e=>(e.direction||'receivable')===currentDebtDirection);
+  const total=directionEntries.reduce((s,e)=>s+(Number(e.amount)||0),0);
+  const paid=directionEntries.reduce((s,e)=>s+debtPaid(e),0);
   document.getElementById('debtOutstanding').textContent=debtMoney(Math.max(0,total-paid));
   document.getElementById('debtTotalAmount').textContent=debtMoney(total);
   document.getElementById('debtTotalPaid').textContent=debtMoney(paid);
-  document.getElementById('debtOpenCount').textContent=debtEntries.filter(e=>debtStatus(e)==='open'||debtStatus(e)==='partial').length;
-  document.getElementById('debtSettledCount').textContent=debtEntries.filter(e=>debtStatus(e)==='settled').length;
+  document.getElementById('debtOpenCount').textContent=directionEntries.filter(e=>debtStatus(e)==='open'||debtStatus(e)==='partial').length;
+  document.getElementById('debtSettledCount').textContent=directionEntries.filter(e=>debtStatus(e)==='settled').length;
 }
 function renderDebtList(){
   updateDebtSummary();
   const q=(debtSearchInput.value||'').trim().toLowerCase(), filter=debtFilterSelect.value;
-  const list=debtEntries.filter(e=>`${e.name} ${e.note||''}`.toLowerCase().includes(q) && (filter==='all'||debtStatus(e)===filter)).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  const list=debtEntries.filter(e=>(e.direction||'receivable')===currentDebtDirection && `${e.name} ${e.note||''}`.toLowerCase().includes(q) && (filter==='all'||debtStatus(e)===filter)).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
   debtListElement.innerHTML='';
   if(!list.length){ debtListElement.innerHTML='<div class="empty-message">No matching debt records found.</div>'; return; }
   list.forEach(entry=>{
@@ -2046,7 +2080,7 @@ function saveDebtRecord(){
     const alreadyPaid=debtPaid(entry); if(amount<alreadyPaid){ showErrorPopup('Debt amount cannot be lower than payments already received.'); return; }
     entry.name=name; entry.amount=amount; entry.date=date; entry.note=debtNoteInput.value.trim();
   } else {
-    debtEntries.push({id:`debt-${Date.now()}-${Math.random().toString(36).slice(2,7)}`,name,amount,date,note:debtNoteInput.value.trim(),payments:[],createdAt:new Date().toISOString()});
+    debtEntries.push({id:`debt-${Date.now()}-${Math.random().toString(36).slice(2,7)}`,name,amount,date,note:debtNoteInput.value.trim(),direction:currentDebtDirection,payments:[],createdAt:new Date().toISOString()});
   }
   try { saveDebtEntries(); } catch(err) { showErrorPopup('Unable to save. Please check available device storage.'); return; }
   resetDebtForm(); renderDebtList(); showSuccessPopup(wasEditing?'Debt record updated.':'Debt record saved.');
