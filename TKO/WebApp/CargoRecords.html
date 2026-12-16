@@ -739,6 +739,12 @@ button:active { transform:scale(.98); }
 .debt-mode-btn.active.payable{color:#a82442}
 .debt-hero.payable{background:linear-gradient(135deg,#5a1428,#b42748 62%,#d9534f);box-shadow:0 10px 24px rgba(180,39,72,.2)}
 .debt-field select{width:100%;min-height:44px}
+.debt-net-summary{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 14px;border-radius:15px;background:#f4f7fc;border:1px solid #dce5f2;margin-bottom:14px}
+.debt-net-label{font-size:.76rem;font-weight:800;color:#4a5c7a}
+.debt-net-sub{font-size:.7rem;color:#74849e;margin-top:2px}
+.debt-net-value{font-size:1rem;font-weight:850;color:#143678;white-space:nowrap}
+.debt-net-value.payable{color:#b42748}
+.debt-net-value.settled{color:#0c8b68}
 @media(max-width:420px){.debt-form-grid{grid-template-columns:1fr}.debt-field.full{grid-column:auto}.debt-tools select{max-width:112px}.debt-amounts{gap:5px}.debt-amounts div{padding:8px 4px}}
 
 
@@ -1000,6 +1006,13 @@ input:focus,select:focus,textarea:focus{border-color:#2698d8!important;box-shado
   <div class="debt-mode-tabs" role="tablist" aria-label="Debt ledger type">
     <button type="button" class="debt-mode-btn active" id="debtModeReceivable" data-debt-type="receivable">Receivable (To Receive)</button>
     <button type="button" class="debt-mode-btn payable" id="debtModePayable" data-debt-type="payable">Payable (To Pay)</button>
+  </div>
+  <div class="debt-net-summary" id="debtNetSummary">
+    <div>
+      <div class="debt-net-label">Net Balance (Receivable − Payable)</div>
+      <div class="debt-net-sub" id="debtNetBreakdown">Receivable: 0 MMK · Payable: 0 MMK</div>
+    </div>
+    <div class="debt-net-value" id="debtNetValue">0 MMK</div>
   </div>
   <div class="debt-hero" id="debtHeroCard">
     <div class="debt-hero-label" id="debtHeroLabel">TOTAL RECEIVABLE (TO RECEIVE)</div>
@@ -2062,6 +2075,25 @@ function updateDebtSummary(){
   document.getElementById('debtTotalPaid').textContent=debtMoney(paid);
   document.getElementById('debtOpenCount').textContent=scoped.filter(e=>debtStatus(e)==='open'||debtStatus(e)==='partial').length;
   document.getElementById('debtSettledCount').textContent=scoped.filter(e=>debtStatus(e)==='settled').length;
+
+  const recOutstanding=debtEntries.filter(e=>getDebtType(e)==='receivable').reduce((s,e)=>s+Math.max(0,(Number(e.amount)||0)-debtPaid(e)),0);
+  const payOutstanding=debtEntries.filter(e=>getDebtType(e)==='payable').reduce((s,e)=>s+Math.max(0,(Number(e.amount)||0)-debtPaid(e)),0);
+  const net=recOutstanding-payOutstanding;
+  const netEl=document.getElementById('debtNetValue');
+  const breakdownEl=document.getElementById('debtNetBreakdown');
+  if(netEl && breakdownEl){
+    breakdownEl.textContent=`Receivable: ${debtMoney(recOutstanding)} · Payable: ${debtMoney(payOutstanding)}`;
+    netEl.classList.remove('payable','settled');
+    if(net>0){
+      netEl.textContent=`+${debtMoney(net)} (Net Receivable)`;
+    }else if(net<0){
+      netEl.textContent=`-${debtMoney(Math.abs(net))} (Net Payable)`;
+      netEl.classList.add('payable');
+    }else{
+      netEl.textContent='0 MMK (Balanced)';
+      netEl.classList.add('settled');
+    }
+  }
 }
 function renderDebtList(){
   updateDebtSummary();
