@@ -995,6 +995,8 @@ input:focus,select:focus,textarea:focus{border-color:#2698d8!important;box-shado
     <div class="debt-hero-label">TOTAL OUTSTANDING DEBT</div>
     <div class="debt-total" id="debtOutstanding">0 MMK</div>
     <div class="debt-stats">
+      <div class="debt-stat"><small>Receivable balance</small><strong id="debtReceivable">0 MMK</strong></div>
+      <div class="debt-stat"><small>Payable balance</small><strong id="debtPayable">0 MMK</strong></div>
       <div class="debt-stat"><small>Total lent / owed</small><strong id="debtTotalAmount">0 MMK</strong></div>
       <div class="debt-stat"><small>Total received</small><strong id="debtTotalPaid">0 MMK</strong></div>
       <div class="debt-stat"><small>Open accounts</small><strong id="debtOpenCount">0</strong></div>
@@ -1005,6 +1007,7 @@ input:focus,select:focus,textarea:focus{border-color:#2698d8!important;box-shado
     <h2 id="debtFormTitle">Add Debt Record</h2>
     <form id="debtForm">
       <div class="debt-form-grid">
+        <div class="debt-field full"><label for="debtType">Account type *</label><select id="debtType" required style="width:100%;min-height:46px;padding:8px;border:1px solid #cbd5e1;border-radius:10px;background:white;color:#17213a"><option value="receivable">Receivable — To receive</option><option value="payable">Payable — To pay</option></select></div>
         <div class="debt-field full"><label for="debtName">Person / Customer name *</label><input id="debtName" type="text" placeholder="Enter name" required maxlength="80"></div>
         <div class="debt-field"><label for="debtAmount">Debt amount (MMK) *</label><input id="debtAmount" type="number" min="1" step="1" inputmode="numeric" placeholder="0" required></div>
         <div class="debt-field"><label for="debtDate">Date *</label><input id="debtDate" type="date" required></div>
@@ -1018,7 +1021,7 @@ input:focus,select:focus,textarea:focus{border-color:#2698d8!important;box-shado
   </div>
   <div class="card">
     <h2>Debt Accounts</h2>
-    <div class="debt-tools"><input id="debtSearch" type="search" placeholder="Search name or note..."><select id="debtFilter"><option value="all">All status</option><option value="open">Unpaid</option><option value="partial">Partial</option><option value="settled">Paid</option></select></div>
+    <div class="debt-tools"><input id="debtSearch" type="search" placeholder="Search name or note..."><select id="debtTypeFilter" aria-label="Account type filter"><option value="all">All types</option><option value="receivable">Receivable</option><option value="payable">Payable</option></select><select id="debtFilter"><option value="all">All status</option><option value="open">Unpaid</option><option value="partial">Partial</option><option value="settled">Paid</option></select></div>
     <div id="debtList"><div class="empty-message">No debt records yet. Add your first account above.</div></div>
   </div>
 </div>
@@ -2003,12 +2006,14 @@ debtPaymentForm.addEventListener('submit',e=>{
 const debtMoney = value => `${Math.round(Number(value)||0).toLocaleString('en-US')} MMK`;
 const debtToday = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 function saveDebtEntries(){ localStorage.setItem('cargoDebtEntries',JSON.stringify(debtEntries)); }
+function debtType(entry){ return entry.type==='payable'?'payable':'receivable'; }
 function debtPaid(entry){ return (entry.payments||[]).reduce((sum,p)=>sum+(Number(p.amount)||0),0); }
 function debtStatus(entry){ const balance=Math.max(0,Number(entry.amount)-debtPaid(entry)); return balance<=0?'settled':debtPaid(entry)>0?'partial':'open'; }
 function updateDebtSummary(){
   const total=debtEntries.reduce((s,e)=>s+(Number(e.amount)||0),0);
   const paid=debtEntries.reduce((s,e)=>s+debtPaid(e),0);
   document.getElementById('debtOutstanding').textContent=debtMoney(Math.max(0,total-paid));
+  for(const type of ['receivable','payable']){ const balance=debtEntries.filter(e=>debtType(e)===type).reduce((s,e)=>s+Math.max(0,Number(e.amount)-debtPaid(e)),0); document.getElementById(type==='receivable'?'debtReceivable':'debtPayable').textContent=debtMoney(balance); }
   document.getElementById('debtTotalAmount').textContent=debtMoney(total);
   document.getElementById('debtTotalPaid').textContent=debtMoney(paid);
   document.getElementById('debtOpenCount').textContent=debtEntries.filter(e=>debtStatus(e)==='open'||debtStatus(e)==='partial').length;
@@ -2017,7 +2022,7 @@ function updateDebtSummary(){
 function renderDebtList(){
   updateDebtSummary();
   const q=(debtSearchInput.value||'').trim().toLowerCase(), filter=debtFilterSelect.value;
-  const list=debtEntries.filter(e=>`${e.name} ${e.note||''}`.toLowerCase().includes(q) && (filter==='all'||debtStatus(e)===filter)).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  const list=debtEntries.filter(e=>`${e.name} ${e.note||''}`.toLowerCase().includes(q) && (filter==='all'||debtStatus(e)===filter) && (document.getElementById('debtTypeFilter').value==='all'||debtType(e)===document.getElementById('debtTypeFilter').value)).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
   debtListElement.innerHTML='';
   if(!list.length){ debtListElement.innerHTML='<div class="empty-message">No matching debt records found.</div>'; return; }
   list.forEach(entry=>{
@@ -2026,8 +2031,8 @@ function renderDebtList(){
     const safeName=String(entry.name||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const safeNote=String(entry.note||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const statusText=status==='settled'?'PAID':status==='partial'?'PARTIAL':'UNPAID';
-    card.innerHTML=`<div class="debt-card-top"><div style="min-width:0"><div class="debt-person">${safeName}</div><div class="debt-date">Added ${entry.date||''}</div></div><span class="debt-status ${status}">${statusText}</span></div>
-      <div class="debt-amounts"><div><small>Debt</small><strong>${debtMoney(entry.amount)}</strong></div><div><small>Paid</small><strong>${debtMoney(paid)}</strong></div><div><small>Balance</small><strong>${debtMoney(balance)}</strong></div></div>
+    card.innerHTML=`<div class="debt-card-top"><div style="min-width:0"><div class="debt-person">${safeName}</div><div class="debt-date">Added ${entry.date||''} · ${debtType(entry)==='payable'?'Payable (To pay)':'Receivable (To receive)'}</div></div><span class="debt-status ${status}">${statusText}</span></div>
+      <div class="debt-amounts"><div><small>Debt</small><strong>${debtMoney(entry.amount)}</strong></div><div><small>${debtType(entry)==='payable'?'Paid':'Received'}</small><strong>${debtMoney(paid)}</strong></div><div><small>Balance</small><strong>${debtMoney(balance)}</strong></div></div>
       <div class="debt-progress"><span style="width:${pct}%"></span></div>
       ${safeNote?`<div class="debt-note">${safeNote}</div>`:''}
       <div class="debt-actions"><button class="btn-success" data-action="pay" data-id="${entry.id}" ${balance<=0?'disabled':''}>＋ Payment</button><button class="btn-outline" data-action="history" data-id="${entry.id}">History</button><button class="btn-outline" data-action="edit" data-id="${entry.id}">Edit</button><button class="btn-danger" data-action="delete" data-id="${entry.id}">Delete</button></div>
@@ -2044,9 +2049,9 @@ function saveDebtRecord(){
   if(editingDebtId){
     const entry=debtEntries.find(x=>x.id===editingDebtId); if(!entry){ showErrorPopup('Debt record could not be found.'); return; }
     const alreadyPaid=debtPaid(entry); if(amount<alreadyPaid){ showErrorPopup('Debt amount cannot be lower than payments already received.'); return; }
-    entry.name=name; entry.amount=amount; entry.date=date; entry.note=debtNoteInput.value.trim();
+    entry.type=document.getElementById('debtType').value; entry.name=name; entry.amount=amount; entry.date=date; entry.note=debtNoteInput.value.trim();
   } else {
-    debtEntries.push({id:`debt-${Date.now()}-${Math.random().toString(36).slice(2,7)}`,name,amount,date,note:debtNoteInput.value.trim(),payments:[],createdAt:new Date().toISOString()});
+    debtEntries.push({id:`debt-${Date.now()}-${Math.random().toString(36).slice(2,7)}`,type:document.getElementById('debtType').value,name,amount,date,note:debtNoteInput.value.trim(),payments:[],createdAt:new Date().toISOString()});
   }
   try { saveDebtEntries(); } catch(err) { showErrorPopup('Unable to save. Please check available device storage.'); return; }
   resetDebtForm(); renderDebtList(); showSuccessPopup(wasEditing?'Debt record updated.':'Debt record saved.');
@@ -2054,6 +2059,7 @@ function saveDebtRecord(){
 document.getElementById('debtSaveBtn').addEventListener('click',saveDebtRecord);
 debtForm.addEventListener('submit',e=>{ e.preventDefault(); saveDebtRecord(); });
 document.getElementById('debtCancelEdit').addEventListener('click',resetDebtForm);
+document.getElementById('debtTypeFilter').addEventListener('change',renderDebtList);
 debtSearchInput.addEventListener('input',renderDebtList); debtFilterSelect.addEventListener('change',renderDebtList);
 debtListElement.addEventListener('click',e=>{
   const btn=e.target.closest('button[data-action]'); if(!btn)return; const id=btn.dataset.id, action=btn.dataset.action, entry=debtEntries.find(x=>x.id===id); if(!entry)return;
@@ -2062,7 +2068,7 @@ debtListElement.addEventListener('click',e=>{
   } else if(action==='history'){
     const box=btn.closest('.debt-card').querySelector(`[data-history="${id}"]`); if(box.hidden){ const payments=entry.payments||[]; box.innerHTML=payments.length?`<strong>Payment History</strong>${payments.map(p=>`<div class="debt-history-row"><span>${p.date||''}${p.note?' · '+String(p.note).replace(/[&<>]/g,''):''}</span><strong>${debtMoney(p.amount)}</strong></div>`).join('')}`:'No payments recorded yet.'; box.hidden=false; } else box.hidden=true;
   } else if(action==='edit'){
-    editingDebtId=id; debtNameInput.value=entry.name; debtAmountInput.value=entry.amount; debtDateInput.value=entry.date; debtNoteInput.value=entry.note||''; document.getElementById('debtFormTitle').textContent='Edit Debt Record'; document.getElementById('debtSaveBtn').textContent='Save Changes'; document.getElementById('debtCancelEdit').style.display=''; document.getElementById('debtFormTitle').scrollIntoView({behavior:'smooth',block:'center'});
+    editingDebtId=id; document.getElementById('debtType').value=debtType(entry); debtNameInput.value=entry.name; debtAmountInput.value=entry.amount; debtDateInput.value=entry.date; debtNoteInput.value=entry.note||''; document.getElementById('debtFormTitle').textContent='Edit Debt Record'; document.getElementById('debtSaveBtn').textContent='Save Changes'; document.getElementById('debtCancelEdit').style.display=''; document.getElementById('debtFormTitle').scrollIntoView({behavior:'smooth',block:'center'});
   } else if(action==='delete'){
     showDeletePopup(`Delete debt record for "${entry.name}" including its payment history?`,()=>{debtEntries=debtEntries.filter(x=>x.id!==id);saveDebtEntries();renderDebtList();if(editingDebtId===id)resetDebtForm();});
   }
