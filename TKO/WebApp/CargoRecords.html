@@ -998,7 +998,7 @@ input:focus,select:focus,textarea:focus{border-color:#2698d8!important;box-shado
       <div class="debt-stat"><small>Receivable balance</small><strong id="debtReceivable">0 MMK</strong></div>
       <div class="debt-stat"><small>Payable balance</small><strong id="debtPayable">0 MMK</strong></div>
       <div class="debt-stat"><small>Total lent / owed</small><strong id="debtTotalAmount">0 MMK</strong></div>
-      <div class="debt-stat"><small>Total received</small><strong id="debtTotalPaid">0 MMK</strong></div>
+      <div class="debt-stat"><small>Total received / paid</small><strong id="debtTotalPaid">0 MMK</strong></div>
       <div class="debt-stat"><small>Open accounts</small><strong id="debtOpenCount">0</strong></div>
       <div class="debt-stat"><small>Settled accounts</small><strong id="debtSettledCount">0</strong></div>
     </div>
@@ -2012,8 +2012,13 @@ function debtStatus(entry){ const balance=Math.max(0,Number(entry.amount)-debtPa
 function updateDebtSummary(){
   const total=debtEntries.reduce((s,e)=>s+(Number(e.amount)||0),0);
   const paid=debtEntries.reduce((s,e)=>s+debtPaid(e),0);
-  document.getElementById('debtOutstanding').textContent=debtMoney(Math.max(0,total-paid));
-  for(const type of ['receivable','payable']){ const balance=debtEntries.filter(e=>debtType(e)===type).reduce((s,e)=>s+Math.max(0,Number(e.amount)-debtPaid(e)),0); document.getElementById(type==='receivable'?'debtReceivable':'debtPayable').textContent=debtMoney(balance); }
+  // Outstanding is the sum of the remaining balances of both account types.
+  const remaining=e=>Math.max(0,(Number(e.amount)||0)-debtPaid(e));
+  const receivable=debtEntries.filter(e=>debtType(e)==='receivable').reduce((s,e)=>s+remaining(e),0);
+  const payable=debtEntries.filter(e=>debtType(e)==='payable').reduce((s,e)=>s+remaining(e),0);
+  document.getElementById('debtOutstanding').textContent=debtMoney(receivable+payable);
+  document.getElementById('debtReceivable').textContent=debtMoney(receivable);
+  document.getElementById('debtPayable').textContent=debtMoney(payable);
   document.getElementById('debtTotalAmount').textContent=debtMoney(total);
   document.getElementById('debtTotalPaid').textContent=debtMoney(paid);
   document.getElementById('debtOpenCount').textContent=debtEntries.filter(e=>debtStatus(e)==='open'||debtStatus(e)==='partial').length;
