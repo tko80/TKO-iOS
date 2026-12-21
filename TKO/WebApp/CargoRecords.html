@@ -992,7 +992,7 @@ input:focus,select:focus,textarea:focus{border-color:#2698d8!important;box-shado
 <!-- Tab 4: Dedicated Debt Ledger -->
 <div class="tab-pane" id="tab-debts">
   <div class="debt-hero">
-    <div class="debt-hero-label">TOTAL OUTSTANDING DEBT</div>
+    <div class="debt-hero-label">MY BALANCE</div>
     <div class="debt-total" id="debtOutstanding">0 MMK</div>
     <div class="debt-stats">
       <div class="debt-stat"><small>Receivable balance</small><strong id="debtReceivable">0 MMK</strong></div>
@@ -2012,11 +2012,11 @@ function debtStatus(entry){ const balance=Math.max(0,Number(entry.amount)-debtPa
 function updateDebtSummary(){
   const total=debtEntries.reduce((s,e)=>s+(Number(e.amount)||0),0);
   const paid=debtEntries.reduce((s,e)=>s+debtPaid(e),0);
-  // Outstanding is the sum of the remaining balances of both account types.
+  // My balance is receivable minus payable.
   const remaining=e=>Math.max(0,(Number(e.amount)||0)-debtPaid(e));
   const receivable=debtEntries.filter(e=>debtType(e)==='receivable').reduce((s,e)=>s+remaining(e),0);
   const payable=debtEntries.filter(e=>debtType(e)==='payable').reduce((s,e)=>s+remaining(e),0);
-  document.getElementById('debtOutstanding').textContent=debtMoney(receivable+payable);
+  document.getElementById('debtOutstanding').textContent=debtMoney(receivable-payable);
   document.getElementById('debtReceivable').textContent=debtMoney(receivable);
   document.getElementById('debtPayable').textContent=debtMoney(payable);
   document.getElementById('debtTotalAmount').textContent=debtMoney(total);
